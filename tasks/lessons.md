@@ -35,3 +35,16 @@ Corrections we will not repeat. Append-only — each entry dated. Read at the st
 - Open the next session with the AVBD spike (1.E.1 → 1.E.8) or the data parser (1.D.1) — code, not docs.
 - If a doc-rewrite is genuinely required mid-session, scope it tightly: one section, one schema-validation pass, then back to code.
 - The bulk taxonomy/timeline rewrite is now done (this session, expensively); future sessions inherit it. The lesson is to not re-make this trade.
+
+---
+
+## 2026-06-09 — Re-check upstream before planning around its limitations
+
+**The drift.** Plan v0.1 (and v0.2, written hours before the spike) budgeted 1.E.4 "ragdoll joint constraints" as *our extension* — "not in upstream; budget as original work." Thirty seconds after cloning, the file list showed upstream had shipped spherical/fixed joints, springs, soft bodies, a complete 10-part `ragdollFactory`, and a 1,000-ragdoll avalanche demo — six weeks of upstream progress the plan never re-checked. The "our extension" line survived two plan revisions because it was inherited, not re-verified.
+
+**Why it matters.** Planning around a stale capability snapshot inflates estimates, mis-prioritizes risk (the risk register carried "ragdoll joints are our own work" as a cost), and — worse in the other direction — could have produced weeks of building something that already existed.
+
+**The corrected default.**
+- Any plan line that asserts what an external dependency *can't do* gets re-verified against the live repo **before** the plan revision ships, not during the spike. A `git log -3` + file listing costs one minute.
+- Fast-moving single-author PoCs (the exact kind we vendor) move fastest precisely while we're not looking. Pin commits for stability, but re-survey before every planning pass.
+- Corollary from the same session: the spike surfaced the *real* extension work in hours (substeps tuning, heap budgets, tier-demotion-as-sleep) — none of which any amount of planning would have predicted. Spike early; the plan's risk list is hypotheses, not findings.
