@@ -54,3 +54,7 @@ desktop.ini
 *.cpuprofile
 *.heapprofile
 .gstack/
+
+# vendored reference clones (own nested git; gate spike lives on the
+# clone's bodycount-gate branch; clean vendor lands in src/physics/avbd)
+/tools/vendor/
