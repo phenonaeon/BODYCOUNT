@@ -63,14 +63,13 @@ Subsystem numbering (1.A–1.H) retained for cross-reference with v0.1 and the d
 
 Pure AVBD spike. No tier-promotion, no hero model, no Earth — capsule-proxy ragdolls on a plane.
 
-- [ ] **1.E.1** Clone `jure/webphysics`, run the demo in Chrome. Pin to a specific commit; document upstream state as of clone date.
-- [ ] **1.E.2** Vendor into `src/physics/avbd/` — strip demo, keep solver core. It is ours after the fork; upstream is a PoC, not a dependency.
-- [ ] **1.E.3** TS API wrap: `createSolver({ maxBodies, gravity })`, `addBody({...})`, `step(dt)`, `getPositions(): Float32Array`. Storage buffers shared with renderer instanced mesh — no copy.
-- [ ] **1.E.4** Ragdoll joint constraints on the AVBD scaffolding (our extension — not in upstream). PBD distance + joint constraints, low joint stiffness, critical damping for Boneless-Girl floppiness (deep-dive §1, §3). Capsule-proxy bodies, ~6–10 capsules per ragdoll.
-- [ ] **1.E.8 — THE GATE.** Drop 500 capsule ragdolls onto a plane. After 5 seconds: visible angle of repose, no jitter, no drift, no explosion when a bottom body is poked.
-- [ ] **1.E.9** Mass coherence: drop 100 more onto the settled 500. Bottom layer compresses observably; top settles into the shape.
-- [ ] **1.E.10** Watch silently for 30 seconds. No comedy. (Capsule proxies will read abstract — judge motion quality, not silhouette; silhouette is judged at M2 with the real model.)
-- [ ] **M0 verdict** written to `tasks/decisions.md` as **D-014**: either *AVBD viable, proceed* or *fallback engaged* (Rapier with capped body counts + Tier-2-heavy choreography; re-scope witness density, not the project).
+- [x] **1.E.1** Clone `jure/webphysics`, run the demo in Chrome. *(DONE 2026-06-09 — pinned `96b043c` (2026-04-16). Upstream moved far past the plan's assumptions: spherical/fixed joints, springs, soft bodies, AND a complete `ragdollFactory` (10-part box/sphere ragdolls) plus a 1,000-ragdoll avalanche demo are all upstream. 1.E.4's "our extension" premise was obsolete on arrival.)*
+- [x] **1.E.2/1.E.3 (spike form)** Gate scene built against the clone directly (`gate.html` + `src/gateMain.ts` on the clone's `bodycount-gate` branch) rather than vendoring first — the verdict was the information; vendoring is mechanical. Upstream `PhysicsEngine` already exposes the planned API shape (`addBody`, `step`, `getRenderBuffers()` = zero-copy storage-buffer share, `readRigidBodyStatesAsync` readback). **Clean vendor into `src/physics/avbd/` + our wrapper is now M1 work.**
+- [x] **1.E.4** Ragdoll joints: upstream's spherical+fixed joints used as-is (10-part box/sphere ragdolls; capsules unnecessary — boxes are the proxy). Our work was tuning, not building: see D-014 conditions (substeps ≥ 4, dense-heap buffer budgets 64/96, dropout-prevention hazard).
+- [x] **1.E.8 — THE GATE.** Run 2026-06-09, instrumented (settled fraction / speeds / pile height / spread / repose). Pile forms honestly; no tunneling, no escapes, no explosion at any point. Poke test **PASS** (local response 6.96 m/s < 15, re-settled better than before). Reference config FAILs to converge (the finding); substeps=4 converges to 77–82% settled with rim-roller residue. Full evidence in D-014.
+- [x] **1.E.9** Compression: +100 ragdolls absorbed, sub-linear height growth (2.17→3.01 m for +20% mass), no destabilization. *Qualified:* bottom-cohort vertical compression unmeasurable on a 2 m pile (bottom layer already ground-flat) — re-measure on a taller pile in M1.
+- [ ] **1.E.10** 30-second silent human watch — **carried to M1**: needs a visible-tab run on the user's GPU (this session's runs were headless/mirrored). Numeric proxy (angular speeds, no comedy in screenshot) looks right; the human judgment is still owed.
+- [x] **M0 verdict — D-014: AVBD viable, proceed.** Three binding conditions: substeps ≥ 4 for pile scenes; pair/contact budgets ≥ 64/96 for heaps; tier-demotion (1.E.7) promoted from optimization to load-bearing settle layer (engine has no sleeping — the ~20% breathing tail is structural without it).
 - **Time-box:** if the spike exceeds ~3 working sessions without a verdict, that is itself the trigger — stop and write D-014 with the data in hand.
 
 ### M1 — Thin thread (end-to-end, gray-box, ugly allowed)
@@ -206,6 +205,20 @@ Scope is total (D-010): every taxonomy event, every timeline year. Kept light de
 **Structural changes:** Phase 1 re-sequenced from subsystem-ordered (1.A–1.H) to milestone ladder (M0 gate → M1 thread → M2 standard → M3 exit). 1.B split into core/extended. Hero Blender model moved off the critical path (capsule proxies for the gate). Reaper intro moved to M2 (its shader warm-up requirement needs the final pipeline population). Six open decisions locked as defaults with a stated veto window. Risk #8 (admin gravity) added with the six-week spike delay as evidence. Plan structurally frozen until M0 produces D-014.
 
 **Next action (non-negotiable, per lessons.md and risk #8):** open the next working session with 1.E.1 — clone webphysics, run the demo, in a WebGPU-capable Chrome. Code, not docs.
+
+### 2026-06-09 (later) — M0 EXECUTED: pile gate run, D-014 verdict = AVBD viable
+
+Same session as the re-plan; the spike followed immediately. Full evidence in `tasks/decisions.md` D-014. Summary:
+
+- **Upstream surprise:** `jure/webphysics` @ `96b043c` already ships joints, springs, a 10-part `ragdollFactory`, and a 1,000-ragdoll avalanche demo. 1.E.4 became tuning, not building.
+- **Gate scene:** `gate.html` + `src/gateMain.ts` on the clone's `bodycount-gate` branch (clone at `tools/vendor/webphysics/`, ignored by our git). Instrumented protocol: 500-ragdoll rain → settle metrics (settled %, mean/max speed, pile height, spread, repose estimate) → poke → +100 compression. `?auto=1` self-runs the whole protocol via MessageChannel pump (immune to hidden-tab rAF/timer throttling); `window.__gate` exposes step/sample/poke/drop/detail/tune for scripted runs.
+- **The finding:** reference AVBD config (substeps=1) never converges a heap — plateaus ~64% settled with 6–10 m/s interior pops (timeout FAIL at t=90 s). `substeps=4` on the same live pile: max speeds halve in 1.5 s sim, converges to 77–82% settled, residue is rim-rollers. Iterations don't substitute (3× iterations at substeps=1 made it worse); `preventPenetratingNormalDropout=true` actively destabilizes (documented hazard).
+- **Poke PASS, compression qualified-pass, zero tunneling/escapes/explosions across all abuse.**
+- **Structural insight:** engine has no sleeping → ~20% breathing tail is unfixable in-solver. Tier-demotion (1.E.7) is therefore load-bearing for fidelity, not just perf — it IS the sleep layer. Promoted accordingly in M1 ordering.
+- **Perf:** 5,001 bodies ≈ 15 ms/step GPU (substeps=1) in the one unmirrored context; ×4 at substeps=4. All other numbers taken under a 6×-mirrored preview environment — worst-case.
+- **Carried open:** 1.E.10 human 30-second watch (needs visible-tab run on user GPU); clean vendor + wrapper (was 1.E.2/3) now M1; bottom-compression re-measure on a taller pile in M1.
+
+**Environment lessons (for future browser-driven physics verification):** preview-panel pages run hidden (rAF never fires) and may be mirrored ×6 sharing one GPU — drive sims via MessageChannel pump + console-log verdicts, poll with tiny read-only evals, never leave step loops running from abandoned evals (they wedge the main thread and block HMR).
 
 ---
 

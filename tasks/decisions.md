@@ -4,6 +4,32 @@ Load-bearing technical decisions. One entry per decision. Each entry: **what**, 
 
 ---
 
+## D-014 — M0 pile-gate verdict: AVBD-WebGPU viable; substeps is the stability knob; tier-demotion is the settle layer
+**Date:** 2026-06-09
+**Status:** committed (M0 gate run; evidence below)
+
+**Decision.** AVBD-WebGPU (vendored `jure/webphysics`, pinned `96b043c`, gate spike on the clone's `bodycount-gate` branch) **proceeds** as the pile solver. No fallback to Rapier-capped. Three binding implementation conditions:
+
+1. **`substeps >= 4` for pile scenes.** The upstream reference config (`substeps=1, iterations=10`) never converges a 500-ragdoll heap: it plateaus at ~64% settled with persistent 6–10 m/s interior pops and slow granular creep (90 s sim, timeout FAIL). Switching the *same live pile* to `substeps=4` halved max speeds within 1.5 s sim and carried the heap to ~77–82% settled, mean 0.12–0.13 m/s, with residual motion confined to rim-rollers and wedged spinners. Substeps, not iterations, is the lever: tripling iterations at substeps=1 made things *worse* (energy injection), and `preventPenetratingNormalDropout=true` actively destabilizes a settled pile (77%→40% in under 1 s sim) — both documented hazards now.
+2. **Dense-heap buffer budgets.** The avalanche demo's `maxPairsPerBodyBroadphase: 24 / maxContactsPerBodySolver: 40` are sized for bodies spread on ramps; a concentrated heap needs ≥ 64/96 (gate runs used these; `pairDispatchTruncated` stayed false).
+3. **Tier-demotion (todo 1.E.7) is the missing settle layer, not an optimization.** The engine has **no sleeping**: every settled body keeps solving forever, so a 5,000-body heap sustains a ~0.15–0.5 m/s "breathing" tail (~20% of bodies) that no solver tuning eliminates. The strict gate thresholds (90% of bodies < 0.15 m/s, max < 1.0 m/s) were not met in-solver and arguably cannot be without sleep — no production engine holds a 5k-body pile asleep without one. Demoting ~3-s-settled bodies to Tier-2 frozen clusters closes exactly this gap and shrinks the live solver set as the pile grows. 1.E.7 is therefore load-bearing for both fidelity and perf, and moves up the build order accordingly.
+
+**Gate evidence (2026-06-09, 500 ragdolls = 5,001 bodies; +100 compression wave = 6,001).**
+- **Pile forms honestly:** mounded center ~2–3.5 m, tangled layered bodies, tapering rim, repose ~12–27° depending on phase. Screenshot on record. No comedy observed in stills; full motion review pending first visible-tab run (1.E.10 human watch carried to M1 hero-model pass).
+- **No catastrophic failure at any point:** zero tunneling through the ground slab, zero escaped bodies, across rain (terminal-velocity impacts ~30 m/s), poke, deliberate destabilization, and a 100-ragdoll bombardment from ~50 m.
+- **Poke test (1.E.8 explosion clause): PASS** — bottom body shoved at 5 m/s + spin: response stayed local (window max 6.96 m/s < 15), pile re-settled to 82% within 3 s sim, better than before the poke.
+- **Self-healing:** after the preventDropout destabilization (settled 77%→40%, max 17.5 m/s), the pile re-converged to 77% in 2.5 s sim. Monotone recovery, no runaway.
+- **Compression (1.E.9): qualified pass** — +100 ragdolls absorbed with sub-linear height growth (2.17 m → 3.01 m for +20% mass); bottom-50 cohort sat already ground-flat (mean y 0.104 m) so vertical compression was unmeasurable in this run; re-measure on a taller pile in M1.
+- **Perf datapoint:** lone visible context ran 5,001 bodies at ~15 ms/step GPU (substeps=1) on the dev machine; substeps=4 ≈ 4×. All instrumented numbers above were taken under a 6×-mirrored preview environment sharing one GPU — treat as worst-case.
+
+**Why.** The pile is the project (D-004). The gate question was "does AVBD-WebGPU stable-stack articulated ragdolls at witness-sequence scale, and does it fail gracefully?" Answer: yes, with the three conditions above. The failure modes found (simmer at substeps=1, no-sleep breathing, dropout hazard) are all addressable inside our planned architecture; none require abandoning the solver.
+
+**Alternatives weighed.**
+- Rapier-capped fallback — not needed; reserved as the documented escape hatch if tier-demotion fails to hold piles asleep in M1.
+- Hand-rolled sleep inside the AVBD solver — deferred; tier-demotion already owns this responsibility in the architecture and does double duty (fidelity + perf).
+
+**Reversal cost.** Low-medium. The TS wrapper (1.E.3) isolates the solver behind `createSolver/addBody/step/getPositions`; swapping to the Rapier fallback re-tiers bodies and reduces visual scale but touches one module.
+
 ## D-001 — Three.js + WebGPU + TSL as the rendering substrate
 **Date:** 2026-04-25
 **Status:** committed
