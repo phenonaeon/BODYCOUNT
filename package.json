@@ -1,0 +1,32 @@
+{
+  "name": "bodycount",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "BODYCOUNT — a pseudomurder visceralizer (XRMAX thesis project)",
+  "scripts": {
+    "dev": "vite",
+    "build": "node tools/data/validate.mjs && tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts",
+    "format": "prettier --write \"src/**/*.{ts,html,css}\"",
+    "validate-data": "node tools/data/validate.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.19.3",
+    "3d-tiles-renderer": "^0.4.24",
+    "howler": "^2.2.4",
+    "three": "^0.184.0"
+  },
+  "devDependencies": {
+    "@types/howler": "^2.2.12",
+    "@types/three": "^0.184.0",
+    "@typescript-eslint/eslint-plugin": "^8.59.0",
+    "@typescript-eslint/parser": "^8.59.0",
+    "eslint": "^10.2.1",
+    "prettier": "^3.8.3",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.10"
+  }
+}

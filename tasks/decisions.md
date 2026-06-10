@@ -1,0 +1,242 @@
+# BODYCOUNT — Decision Log
+
+Load-bearing technical decisions. One entry per decision. Each entry: **what**, **why**, **alternatives weighed**, **reversal cost**. New entries append; existing entries are not edited — when a decision is reversed, write a new dated entry that supersedes the old one.
+
+---
+
+## D-001 — Three.js + WebGPU + TSL as the rendering substrate
+**Date:** 2026-04-25
+**Status:** committed
+
+**Decision.** Three.js r170+ via `three/webgpu` is the renderer. TSL is the shading language. WebGL2 fallback exists in r171+ and ships in Phase 3.
+
+**Why.** Bruno-simon.com (folio-2025) is the visual floor and uses this stack. TSL compiles to both WGSL and GLSL, so the WebGL2 fallback is shader-source-compatible with the WebGPU primary path. Migrating later would cost a full shader rewrite; choosing now costs nothing.
+
+**Alternatives weighed.**
+- Babylon.js — competitive renderer, but smaller TSL-equivalent ecosystem and no Garrett-Johnson 3D-Tiles integration of comparable maturity.
+- Custom WebGPU — rejected. We are not in the business of writing a renderer; we are in the business of witnessing.
+- WebGL2 only — rejected. WebGPU compute is required for the AVBD pile solver (D-005). Without it, pile fidelity collapses.
+
+**Reversal cost.** High. Touches every shader and every render pass.
+
+---
+
+## D-002 — Google Photorealistic 3D Tiles via `3d-tiles-renderer`
+**Date:** 2026-04-25
+**Status:** SUPERSEDED by D-013 (2026-04-26). Retained for history.
+
+**Decision.** Earth is loaded from Google Photorealistic 3D Tiles using Garrett Johnson's `3d-tiles-renderer` package, native to Three.js.
+
+**Why.** Real Earth, real geography, real "this happened here." A textured sphere does not carry the journalistic weight required by `README-First.md`. Native Three.js integration avoids the dual-renderer Cesium hack.
+
+**Alternatives weighed.**
+- Cesium.js — dual-renderer pain; the Three.js scene and Cesium scene composite poorly under our cel-shading and post-process passes.
+- Textured sphere with NASA Blue Marble — works at orbital scale, fails at ground scale (the witness sequence requires real terrain).
+- Cesium World Terrain alone (no imagery) — kept as a fallback for the licensing risk; see `BODYCOUNT-technical-deep-dive.md` §12 risk #2.
+
+**Reversal cost.** Medium. The data layer (`src/data/`) is independent; only `src/scenes/earth/` and `src/camera/` are coupled to the tile source.
+
+**Why superseded.** D-002 implied a photoreal final visible Earth, which violates the photorealism prohibition added to `BODYCOUNT-style_bible.md` §16 on 2026-04-26. The corrected position is in **D-013** below.
+
+---
+
+## D-003 — Rapier (CPU) for hero physics
+**Date:** 2026-04-25
+**Status:** committed
+
+**Decision.** `@dimforge/rapier3d-compat` (WASM) for tombstones, environment, hero ragdoll in flight, and camera collider. CPU-side, deterministic.
+
+**Why.** Mature, fast, deterministic. Bruno's stack. Small-N interactive physics is exactly what Rapier excels at.
+
+**Alternatives weighed.**
+- Cannon.js / Ammo.js — older, less stable, less performant.
+- Rolling our own — rejected; no reason to.
+
+**Reversal cost.** Low. Hero physics is well-isolated behind `src/physics/rapier/`.
+
+---
+
+## D-004 — AVBD-on-WebGPU (Triglav `webphysics` fork) for the pile
+**Date:** 2026-04-25
+**Status:** committed (with explicit Phase-1 gate)
+
+**Decision.** Pile and settled-body physics use a fork of Jure Triglav's `webphysics` repo — a WebGPU compute-shader port of Augmented Vertex Block Descent (Giles et al., SIGGRAPH 2025).
+
+**Why.** Sequential-impulse rigid solvers (Bullet, PhysX, Rapier, Cannon) jitter under stacking. A pile of 500 ragdolls in those engines twitches and explodes when nudged at the bottom. AVBD converges to physically valid resting configurations, supports mass-correct pile compression, and parallelizes cleanly to GPU compute. **The pile is the project. If it looks like a beach-ball pit, the project fails.**
+
+**Alternatives weighed.**
+- Rapier with capped body counts — viable fallback if the AVBD spike fails (Phase-1 gate §1.E.8). Visually weaker but functional.
+- XPBD only — extended position-based dynamics handles soft-body well but not stable stacks of articulated rigid bodies.
+- Hand-rolled solver — rejected; we are not a physics research lab.
+
+**Reversal cost.** Medium-high. Promotion logic between Rapier and AVBD depends on this; a fallback path requires re-tiering bodies and accepting reduced visual scale.
+
+---
+
+## D-005 — Depth + normal G-buffer outlines, NOT inverted hull
+**Date:** 2026-04-25
+**Status:** committed
+
+**Decision.** Cel-shading outlines come from a post-process pass over a depth + view-space normal G-buffer (per `manbust/three-js-toon-shader`, Nov 2025). Inverted-hull outlines are forbidden.
+
+**Why.** Inverted hull doubles vertex count, fails on intersecting geometry (constant in our pile), fails on extreme deformation (constant in our ragdolls), and cannot draw internal edges. The depth+normal pass handles every case correctly and is cheaper at high body counts.
+
+**Alternatives weighed.**
+- Inverted hull — rejected per above.
+- Sobel-on-color — rejected; produces noise on textured surfaces and misses silhouette edges where albedo is similar.
+
+**Reversal cost.** Low. Both are post-process; swapping is a shader replacement.
+
+---
+
+## D-006 — Logarithmic depth + origin-shift camera
+**Date:** 2026-04-25
+**Status:** committed
+
+**Decision.** `THREE.WebGPURenderer` with `logarithmicDepthBuffer: true`. Below ~50 km altitude, the world origin shifts to under the camera; tombstones, bodies, and tile geometry re-anchor to a local origin. Transition is masked by a brief depth-of-field bloom.
+
+**Why.** Naive `camera.position` interpolation across orbital→ground spans (10⁷ m → 10⁰ m) destroys floating-point precision somewhere mid-zoom. Frustum culling breaks. Near/far planes cannot span both scales simultaneously.
+
+**Alternatives weighed.**
+- Two scenes (orbital and ground) with a hard cut — rejected; the camera-driven zoom is core to the experience.
+- Quantized scale tiers — overcomplicated for the same outcome.
+
+**Reversal cost.** High. Most scene code is written against the post-decision coordinate frame.
+
+---
+
+## D-007 — Vite + TypeScript, no application framework yet
+**Date:** 2026-04-25
+**Status:** committed
+
+**Decision.** Vite for bundling, TypeScript with strict mode + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes`. No React, no Vue, no R3F. The 3D engine and the DOM overlay communicate through a single event bus.
+
+**Why.** A framework adds a re-render layer between intent and pixel that we do not need and cannot afford for performance reasons. R3F may be reconsidered for the DOM-heavy parts of `src/ui/` in Phase 3; until then, vanilla TS keeps the surface area minimal.
+
+**Alternatives weighed.**
+- React + R3F — rejected for now; the per-frame reconciliation cost is non-trivial at our body counts.
+- Svelte — minimal overhead but smaller Three.js ecosystem.
+
+**Reversal cost.** Low for `src/ui/`; high for the scene controllers if they get rewritten.
+
+---
+
+## D-008 — Source docs are the canonical schema
+**Date:** 2026-04-25
+**Status:** committed
+
+**Decision.** `BODYCOUNT-taxonomy.md` and `BODYCOUNT-timeline.md` are the single source of truth for event data. The data parser in `src/data/` reads them; no parallel JSON, no DB, no admin panel. Schema changes happen in the markdown first.
+
+**Why.** This is a journalism project. The data IS documentation. Splitting them produces drift and drift produces error and error on this subject is unacceptable. Markdown tables are also human-editable and reviewable in isolation.
+
+**Alternatives weighed.**
+- Separate JSON corpus — rejected; doubles the maintenance surface.
+- Headless CMS — rejected; introduces an external dependency for read-only data.
+
+**Reversal cost.** Low. The parser is the only consumer; swapping data sources is a single-module change.
+
+---
+
+## D-009 — Source docs extended to canonical schema (Phase 0.0)
+**Date:** 2026-04-25
+**Status:** scheduled (Phase 0, in parallel with repo scaffold)
+
+**Decision.** Extend `BODYCOUNT-taxonomy.md` and `BODYCOUNT-timeline.md` so every row carries a structured schema:
+`id`, `category`, `name`, `location_kind` (`discrete` | `pseudomurderer`), `gps_lat`, `gps_lon`, `gps_polyline?`, `start_year`, `end_year`, `low_estimate`, `mid_estimate`, `high_estimate`, `palette_id`, `source_refs`.
+
+**Why.** The data parser cannot land cleanly without a stable schema, and the schema cannot ship without resolving open decision §2 (chronic-event "pseudomurderer" GPS). Doing both as a single doc PR keeps the schema consistent across all 17 categories and avoids retrofitting later.
+
+**Alternatives weighed.**
+- Add fields ad-hoc as parser needs them — rejected; produces inconsistent shape across rows.
+- Keep schema implicit — rejected; the parser would have to special-case each category.
+
+**Reversal cost.** Medium. Touches both source docs once; future doc additions inherit the shape for free.
+
+---
+
+## D-010 — All events in the source docs are mandatory for ship
+**Date:** 2026-04-25
+**Status:** committed (per user 2026-04-25)
+
+**Decision.** Phase 2 ships every discrete event in `BODYCOUNT-taxonomy.md` and every chronic category with full witness-sequence treatment. No "top N" curation. Phase 1 still ships 3 representative events.
+
+**Why.** User-stated scope. The project's claim — that the cumulative bodycount is inescapable — depends on the corpus being whole. Curated selection would betray the thesis.
+
+**Reversal cost.** None applicable; this is a scope commitment, not a technical choice.
+
+---
+
+## D-012 — State-legislative primary for distance-distributed pseudomurder (extends D-011)
+**Date:** 2026-04-26
+**Status:** committed (per user 2026-04-26)
+
+**Decision.** For any pseudomurder that is **distance-distributed** — chronic causes where the harm and the perpetrator are spatially separated (tobacco, lead, opioids, air pollution, automobiles, asbestos, alcohol, pesticides, plastics, PFAS, nuclear fallout, suicide as policy underinvestment, iatrogenic, water/sanitation, housing financialization, insulin pricing, ICE detention, prison heat) — the **primary tombstone is the state legislative centre most culpable**: the parliament / congress / duma / national legislature whose action (or refusal to act) permits the harm at scale. The corporate partner-in-crime is rendered as a **visible-branded accomplice marker** alongside the primary, with corporate logo / wordmark visible and transplanted-HQ siting honest. Connecting line ties accomplice to primary.
+
+For **geographically-concentrated** pseudomurder — wars, polygon-bound famines, point-located industrial disasters — the primary stays at the harm site (`location_kind ∈ {polyline, polygon, discrete}`) and the responsible state-legislative actor goes in the `accomplices` column as a `state:` entry. The bodies are where the bodies are.
+
+**Why.** Placing the primary tombstone at corporate HQ for chronic harms would have let legislatures off the hook for what they permit — the same abstraction failure (responsibility-diffusion across actors) the project exists against. The journalistic chain is: corporation executes, but legislature licenses; the lawmaker who could have acted and did not is the perpetrator-of-record. Corporate visibility at the legislative site (branded accomplice marker, honest HQ siting) renders the conspirator-in-frame without flattening the hierarchy, which is what D-011 already commits to.
+
+The doctrine sharpens D-011 by resolving the implicit ambiguity I drifted into in `tasks/chronic-gps-proposals.md` v1: I read several "corporate-led but state-complicit" categories (tobacco, lead, opioids, automobiles, etc.) as warranting corporate-primary treatment per D-011. They do not. The state-legislative gate is upstream of the corporate execution in every chronic-distance-distributed case. The corporate is always the accomplice; the legislature is the principal. D-012 makes that explicit.
+
+**How it lands in the data.** For every `location_kind: pseudomurderer` row:
+- `gps` = legislative centre most culpable (US Capitol for US-centric or US-blocking-global harms; relevant national parliament for nation-bounded harms; multilateral-state body — IMF, World Bank, ECB — for international-finance harms; these qualify as state-multilateral actors).
+- `accomplices` carries `corp:Name@lat,lon` entries for the corporate executors (multiple where the cartel is plural — Big Tobacco, Big Three insulin, Big Oil, Big Pharma, Big Auto), plus `harm:Name@lat,lon` entries where the harm site is editorially load-bearing (Asbest, Bayway, NNSS, Cancer Alley).
+- `notes` makes the legislative-permission mechanism explicit: which act, which session, which vote, which refusal.
+
+**Visualization clustering at high-culpability legislatures (Washington DC especially) is journalistically appropriate.** Concentrated culpability should look concentrated. The renderer (Phase 2) handles stacked tombstones with marker-cluster mode at orbital scale and slight GPS jitter at ground level so the user can navigate between tombstones at the same legislative seat without occlusion.
+
+**Alternatives weighed.**
+- Corporate-primary across all chronic causes — rejected; replicates the responsibility-diffusion the project exists against.
+- Equal multi-tombstone treatment (legislature + corporation rendered identically) — rejected; the relationships are hierarchical and equal-treatment flattens the journalism.
+- Per-jurisdiction state-primary (US Capitol for US harms, EU Parliament for EU harms, etc., even for globally distributed causes) — rejected for now in favour of "single most-culpable legislature" because globally-distributed harms with one legislature uniquely blocking the fix (US Senate on climate / Kyoto / FCTC ratification / TSCA reform) read more sharply than a diffused multi-legislature treatment.
+
+**Reversal cost.** Low for the data (rewriting GPS columns once). Medium for the visualization once Phase 2 ships (the clustering logic at DC and the corporate-branded accomplice rendering must hold). Lock now while the cost is low.
+
+---
+
+## D-013 — Stylized geospatial Earth, photorealism prohibited (supersedes D-002)
+**Date:** 2026-04-26
+**Status:** committed
+
+**Decision.** Earth is rendered as a **navigable, geographically faithful, fully stylized 3D Earth** through the BODYCOUNT cel/ink pipeline at every zoom level (orbital → regional → event-space → ground witness). Real spatial data may drive the underlying geometry — vector coastlines, country/region polygons, elevation, GIS vectors, optionally `3d-tiles-renderer` tiles as a **hidden geometry/reference source** — but no visible layer ships in raw photoreal form. The orbital ring, space background, tombstones, and accomplice markers obey the same prohibition.
+
+**Why.** D-002 implied photoreal terrain as the visible layer ("Real Earth, real geography, real 'this happened here'"). The journalistic claim that motivated D-002 — that geography is load-bearing for emotional truth — is preserved. What is rejected is the inference that geographic truth requires photographic literalism. Photorealism imports Google Earth / phototourism / realistic-game-environment grammar that competes with the project's emotional language and reads as a dashboard with a satellite skin. Style bible §16 (added 2026-04-26) makes this a hard law.
+
+**Visible-layer policy.** Every visible frame must read as an Invincible-style cartoonification of actual geography. `3d-tiles-renderer` is not forbidden as input geometry; it **is** forbidden as the visible final image. If the cel/ink pipeline cannot dominate tile output completely, drop tiles for vector + procedural geometry and ship the cel/ink Earth on that.
+
+**Alternatives weighed.**
+- Two visual languages (photoreal Earth + cel-shaded bodies) — D-002's path. Rejected: lets the satellite-skin grammar smuggle dashboard tone back in. The "this is real" weight comes from data integrity, correct placement, scale, witness pacing, and honest physics — not from photographed terrain.
+- Hybrid by zoom (photoreal at orbital, cel-shaded at ground) — rejected: transition itself is a problem and orbital-scale photorealism still violates §16.
+- Textured sphere — rejected for the original D-002 reasons (insufficient at ground scale).
+
+**Implementation implications.**
+- Orbital scale: vector coastlines / continent shapes / atmospheric shell / procedural cloud bands / toon terminator / rim light. No raw satellite imagery in the visible frame.
+- Regional zoom: simplified elevation-informed terrain, stylized landforms, controlled linework, palette-based regions.
+- Event-space descent: all-3D authored or procedural, cartoonified from actual geography.
+- Ground witness scene: place-specific stage with honest spatial anchoring, visually unified with bodies, tombstones, Reaper Eye Counter, UI, and orbital Earth.
+- Space background: graphic darkness, controlled stars or none, stylized atmospheric rim, no NASA-photo wallpaper, no photoreal nebulae.
+
+**Reversal cost.** Low for the doctrine itself (single edit). High at this point only if `src/scenes/earth/` had been built against the photoreal premise; it has not. Locking now while the cost is essentially zero.
+
+**See also.** `BODYCOUNT-style_bible.md` §16 (hard law); `BODYCOUNT-technical-deep-dive.md` §5 (rationale rewrite); `BODYCOUNT-design-spec.md` §2, §6, §7 (interaction-flow patches); `README-First.md` (photorealism-prohibition note).
+
+---
+
+## D-011 — State-violence primary, corporate partner rendered graphically
+**Date:** 2026-04-25
+**Status:** committed (per user 2026-04-25)
+
+**Decision.** Wherever a pseudomurder is state violence, the **primary tombstone is placed at the state actor** (capital, ministry, embassy, treasury, parliament, or specific policy-decision site). Wherever the state perpetrator is geographically separated from the victims, a **harm-site companion marker** is placed at the affected territory. The corporate partner-in-crime — arms manufacturer, contractor, financier, lobbyist, supplier — is rendered as a **graphic, prominent, simultaneously-pulsing companion marker** alongside the primary tombstone. The relationship is hierarchical but the conspirators are *visible*, not footnoted.
+
+The inverse also applies: where a pseudomurder is corporate-led but state-complicit (FDA approval of OxyContin, EPA delays on lead, Senate refusal of universal healthcare), the primary stays corporate and the state accomplice gets a companion marker.
+
+**Why.** The pseudomurder pattern's sixth step (`BODYCOUNT-taxonomy.md` §10) is "deaths classified as something other than murder — natural causes, market forces, unintended consequences, collateral damage, the price of progress." This reclassification is most often achieved by *separating* perpetrator from victim in public attention — distance, abstraction, complexity, multi-actor diffusion of responsibility. The visualization undoes that separation by rendering principal and conspirators on the same screen, on the same axis, at the same time. State violence with corporate accomplices is the most-protected sub-pattern; this decision makes the protection inoperative.
+
+**Mechanism.** The schema field `accomplices` (added in this revision) carries `state:`, `corp:`, and `harm:` entries with explicit GPS. The renderer in Phase 2 draws each as a lower-prominence pulsing marker tied to the primary by a faint connecting line. When the user approaches the primary tombstone, all accomplices light simultaneously. There is no UI mode in which a primary tombstone is shown without its accomplices; the relationship is non-disablable.
+
+**Alternatives weighed.**
+- Single-tombstone-per-event with prose-only attribution of accomplices — rejected; replicates the abstraction failure the project exists against.
+- Equal multi-tombstone treatment (n co-perpetrators each rendered identically) — rejected; the relationships are hierarchical and showing them as equal flattens the journalism.
+- Separate accomplice-events with their own rows in the taxonomy — rejected; doubles the row count and breaks the "one event = one row" contract.
+
+**Reversal cost.** Low for the data layer (the column is additive). High for the visualization once Phase 2 ships (the renderer logic is non-trivial). Lock in now while the cost is low.

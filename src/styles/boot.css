@@ -1,0 +1,65 @@
+/* BODYCOUNT — boot styles (pre-Reaper). The Reaper scene applies its own canvas
+   styling; this is just enough to hold the canvas full-bleed and surface the
+   capability-gate + HUD before any rendering pipeline is up. */
+
+:root {
+  color-scheme: dark;
+  --hud-bg: rgba(0, 0, 0, 0.72);
+  --hud-fg: #f0e6d2; /* parchment, matches the Reaper background */
+  --hud-warn: #c8442a; /* Invincible-spec saturated red, used sparingly */
+  --hud-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #000;
+  color: var(--hud-fg);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+#bodycount-canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  outline: none;
+  touch-action: none;
+}
+
+#boot-status {
+  position: fixed;
+  bottom: 16px;
+  left: 16px;
+  padding: 8px 12px;
+  background: var(--hud-bg);
+  font-family: var(--hud-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  border-left: 2px solid var(--hud-fg);
+  pointer-events: none;
+  z-index: 10;
+  max-width: 60ch;
+}
+
+#boot-status[data-state='warn'] {
+  border-left-color: var(--hud-warn);
+  color: var(--hud-warn);
+}
+
+#perf-hud {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  padding: 8px 12px;
+  background: var(--hud-bg);
+  font-family: var(--hud-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  pointer-events: none;
+  z-index: 10;
+  white-space: pre;
+}

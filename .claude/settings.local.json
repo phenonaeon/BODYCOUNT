@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm --version)",
+      "Bash(git --version)",
+      "Bash(npm install *)",
+      "Bash(mkdir -p src/scenes src/physics/rapier src/physics/avbd src/camera src/data src/audio src/assets src/ui tools/data tools/perf tools/assets)",
+      "Bash(touch src/scenes/.gitkeep src/physics/rapier/.gitkeep src/physics/avbd/.gitkeep src/camera/.gitkeep src/data/.gitkeep src/audio/.gitkeep src/assets/.gitkeep src/ui/.gitkeep tools/data/.gitkeep tools/perf/.gitkeep tools/assets/.gitkeep)",
+      "Read(//c/c/Users/ERON/CLAUDEbof/BODYCOUNT/**)",
+      "Bash(npm run *)",
+      "Bash(curl -sf http://localhost:5173/ -o /tmp/index.html)",
+      "Read(//tmp/**)",
+      "Bash(curl -sf http://localhost:5173/src/main.ts -o /tmp/main.js)",
+      "Bash(mkdir -p archive)",
+      "Bash(cp BODYCOUNT-taxonomy.md archive/BODYCOUNT-taxonomy.original-2026-04-25.md)",
+      "Bash(cp BODYCOUNT-timeline.md archive/BODYCOUNT-timeline.original-2026-04-25.md)",
+      "Bash(python3 -c ' *)",
+      "Bash(node tools/data/validate.mjs)",
+      "Bash(npm.cmd run *)",
+      "Skill(browse)",
+      "Skill(browse:*)"
+    ]
+  }
+}
