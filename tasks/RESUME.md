@@ -1,52 +1,48 @@
 # RESUME — pick up here next session
 
-*Last working session: 2026-06-09 (Fable-5 review + re-plan). Read this, then `tasks/SANITY.md`, README-First.md disposition, `tasks/todo.md` (v0.2), `tasks/decisions.md`, `tasks/lessons.md`.*
+*Last working session: 2026-06-09 (re-plan v0.2 + M0 gate EXECUTED). Read this, then `tasks/SANITY.md`, README-First.md disposition, `tasks/todo.md` (v0.2), `tasks/decisions.md` (through D-014), `tasks/lessons.md`.*
 
 ---
 
 ## Where we are right now
 
-**Phase 0 is COMPLETE and committed.** Baseline commit `5b04537` (2026-06-09) put all six weeks of work under version control — the repo had zero commits before that. Repo-local git identity is set (ERON / x@aixrar.com). **Standing order: commit at every green checkpoint.**
+**M0 IS DECIDED: D-014 = AVBD-WebGPU viable, proceed.** The pile gate ran 2026-06-09 against vendored `jure/webphysics` @ `96b043c` (clone at `tools/vendor/webphysics/`, gate scene on its `bodycount-gate` branch, our repo ignores the clone dir). Full evidence in D-014. Git: `5b04537` baseline → `a330f87` re-plan → `348bf2e` verdict.
 
-**Plan is v0.2** — re-sequenced 2026-06-09 as a milestone ladder (M0 → M1 → M2 → M3). The plan file is structurally frozen until M0 produces a verdict (D-014). Checkbox flips and review-log appends only.
+**Three binding conditions from the gate (carry into all pile work):**
+1. `substeps >= 4` for pile scenes (reference substeps=1 never converges a heap — 64% plateau, 6–10 m/s pops).
+2. Heap buffer budgets `maxPairsPerBodyBroadphase >= 64`, `maxContactsPerBodySolver >= 96`.
+3. **Tier-demotion (1.E.7) is the sleep layer** — the engine has no sleeping; ~20% of heap bodies breathe at 0.15–0.5 m/s forever without it. It is load-bearing for fidelity, not just perf.
 
-**Verified green 2026-06-09:** `npm run validate-data` (103/256/0/0/0), `npm run typecheck`, `housing-financialization-market` loose end confirmed closed.
-
----
-
-## THE ONLY NEXT ACTION
-
-**M0 — the AVBD pile gate.** Open with code, not docs (lessons.md, risk #8):
-
-1. **1.E.1** Clone `https://github.com/jure/webphysics`, run the demo in WebGPU-capable Chrome. Pin the commit.
-2. **1.E.2** Vendor solver core into `src/physics/avbd/`.
-3. **1.E.3** TS API wrap: `createSolver({ maxBodies, gravity })` / `addBody` / `step(dt)` / `getPositions(): Float32Array`, zero-copy storage buffers.
-4. **1.E.4** Ragdoll joint constraints — **our extension, not in upstream** (capsule proxies, 6–10 capsules/ragdoll, low stiffness, critical damping).
-5. **1.E.8 THE GATE:** 500 capsule ragdolls dropped on a plane → angle of repose, no jitter, no explosion on poke. Then 1.E.9 (compression), 1.E.10 (30 s, no comedy).
-6. Write **D-014** verdict to `tasks/decisions.md`: AVBD viable, or fallback (Rapier capped + Tier-2-heavy choreography).
-
-**Time-box: ~3 working sessions to a verdict.** Exceeding it IS the verdict trigger — decide with the data in hand.
-
-No hero Blender model needed for M0 (moved to M2). No Earth, no Reaper, no tombstones until the verdict exists.
+**Hazards documented:** `preventPenetratingNormalDropout=true` destabilizes settled piles. Extra iterations do NOT substitute for substeps.
 
 ---
 
-## Key facts from the 2026-06-09 review
+## NEXT ACTIONS (M1 — thin thread)
 
-- `webphysics` confirmed alive: AVBD Algorithm 1 on WebGPU (LBVH broad phase, graph-colored solves, dual updates). Chrome-only, single-author PoC. Live demo: `jure.github.io/webphysics/`.
-- WebGPU now default-on in Chrome / Edge / Firefox 141+ (Win) / Safari 26 (~82% global). Risk #3 downgraded; WebGL2 fallback is telemetry-gated Phase 3.
-- Six former open decisions locked as defaults (todo.md "Locked defaults" section): pulse-rate magnitude, 1:1 witness scale, web-first, decorative ring, **Phase-1 events: bhopal-1984 + tobacco-global + bengal-famine-1943**, WebGL2 demoted. User veto window open until code lands against them.
+1. **1.E.10 human watch (carried from M0):** run `npm run dev` in `tools/vendor/webphysics`, open `http://localhost:5175/gate.html` in a real visible Chrome tab (user GPU, rAF live), watch the pile for 30 s. No comedy = M0 fully closed. `?auto=1` self-runs the whole protocol; buttons/keys: P=poke, D=drop100, Space=pause.
+2. **Clean vendor + wrapper (was 1.E.2/3):** copy solver core (`src/physics/`, `src/lvbh/`, `gpuLimits.ts`) from the clone into `BODYCOUNT/src/physics/avbd/`, wrap as `createSolver/addBody/step/getPositions` with the D-014 conditions baked in as defaults. Upstream `PhysicsEngine` already has the right API shape and zero-copy `getRenderBuffers()`.
+3. **1.E.6/1.E.7 tier ladder + demotion** — promoted in priority by D-014 (it's the sleep layer).
+4. Then M1 order per todo.md: cel pass (1.A) → Earth-core (1.B-core) → tombstones (1.D) → witness skeleton (1.F partial) → ring minimum (1.G partial).
+
+A clean confirmatory autorun (substeps=4 from spawn) may still be grinding in the preview when you resume — check `window.__gateReport` / console `[GATE]` lines at `http://localhost:5175/gate.html`. Its result refines D-014's numbers; it does not change the verdict.
+
+---
+
+## Environment lessons (browser-driven physics verification)
+
+- Preview-panel pages run **hidden** — rAF never fires; and the panel mirrors the page (×6 contexts sharing one GPU → all numbers worst-case).
+- Drive sims with a MessageChannel pump (`?auto=1` autorun), log verdicts to console, poll with tiny read-only evals.
+- Never abandon an eval that's mid `__gate.step(n)` — the orphaned loop wedges the main thread and blocks HMR. Restart the preview server to clear.
+- `readRigidBodyStatesAsync` can fail transiently before buffers are GPU-realized — skip-and-retry, render once on failure.
 
 ---
 
 ## Doctrine quick-reference (don't drift)
 
-- **D-008** docs are canonical schema. No parallel JSON, no DB.
-- **D-011/D-012** state-legislative primary for distance-distributed chronic harm; corporate as visible-branded `corp:` accomplice. DC clustering IS the journalism.
-- **D-013** stylized geospatial Earth; photorealism prohibited (style bible §16 hard law).
-- No-80% law governs what *ships*; gray-box M0/M1 scaffolding is allowed and expected.
-- Levity is failure. The pile is the project.
-- Admin budget ~15% per SANITY.md. After three doc edits with no code, next call must be code.
+- **D-008** docs are canonical schema. **D-012** state-legislative primary. **D-013** photorealism prohibited. **D-014** AVBD viable + three conditions.
+- Locked defaults (vetoable until code lands): pulse-rate magnitude, 1:1 witness scale, web-first, decorative ring, Phase-1 events = bhopal-1984 / tobacco-global / bengal-famine-1943.
+- No-80% governs what *ships*; gray-box M1 scaffolding is expected.
+- Levity is failure. The pile is the project. Commit at every green checkpoint.
 
 ---
 
