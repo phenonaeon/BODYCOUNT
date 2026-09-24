@@ -23,7 +23,8 @@ TSL toon node, depth+normal post-process outline, palette texture system, perf H
 ### `physics/`
 Two physics worlds live here:
 - `physics/rapier/` — CPU rigid bodies for tombstones, environment, hero ragdoll in flight, camera collider.
-- `physics/avbd/` — WebGPU compute solver (Triglav `webphysics` fork) for the pile and any settled bodies. Promotion logic between the two worlds lives in `physics/promotion.ts`.
+- `physics/avbd/` — WebGPU compute solver for the pile and any settled bodies. `solver.ts` (`PileSolver`, `requestSolverDevice`) is the **only** entry point; nothing outside `physics/avbd/` imports `upstream/`. `upstream/` is the vendored `jure/webphysics` @ `96b043c` (MIT, see its `LICENSE.md`), conformed to our strict TS and owned by us (D-017). The renderer must be built on the device from `requestSolverDevice()` (needs 10 storage buffers/stage). WebGPU-only by construction: the broad phase drives the raw `GPUDevice`, so it cannot run under three's WebGL2 fallback.
+- Promotion logic between the two worlds lives in `physics/promotion.ts`.
 
 ### `camera/`
 Reversed-Z depth + camera-relative floating-origin controller (D-015). The orbital→ground transition is here. Eased Bezier paths in (lat, lon, alt, look-at), not linear lerps.
@@ -39,6 +40,9 @@ Compressed runtime assets only: glTF + Draco + KTX2/Basis + meshopt outputs, pal
 
 ### `ui/`
 DOM overlay only — timeline scrubber, metadata cards, accessibility surfaces. The 3D scene never reaches into the DOM and the DOM never reaches into the scene; they communicate through a single event bus.
+
+### `dev/`
+Development-only pages (e.g. `dev/gate/`, the pile-physics regression harness). Served by `vite dev` at `/src/dev/<name>/index.html`; never an input to the production build (only the root `index.html` is). Held to the same strict typecheck and lint as app code.
 
 ### `styles/`
 Pre-Reaper boot CSS only. Once the Reaper scene mounts, the canvas owns the visual layer.
