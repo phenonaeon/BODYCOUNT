@@ -1,0 +1,604 @@
+From 1dec6dcec2459e176724e16c7a878c438a7d454e Mon Sep 17 00:00:00 2001
+From: ERON <x@aixrar.com>
+Date: Tue, 9 Jun 2026 21:30:47 -0700
+Subject: [PATCH 1/2] BODYCOUNT M0 pile gate: 500-ragdoll
+ settle/poke/compression protocol with autorun driver
+
+---
+ gate.html       |  30 +++
+ src/gateMain.ts | 546 ++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 576 insertions(+)
+ create mode 100644 gate.html
+ create mode 100644 src/gateMain.ts
+
+diff --git a/gate.html b/gate.html
+new file mode 100644
+index 0000000..4258541
+--- /dev/null
++++ b/gate.html
+@@ -0,0 +1,30 @@
++<!doctype html>
++<html lang="en">
++  <head>
++    <meta charset="UTF-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
++    <title>BODYCOUNT — M0 Pile Gate (1.E.8–1.E.10)</title>
++    <style>
++      body { margin: 0; overflow: hidden; background: #1a1a2e; font-family: ui-monospace, monospace; }
++      #gate-hud {
++        position: fixed; top: 8px; left: 8px; z-index: 10;
++        background: rgba(10, 10, 18, 0.82); color: #cfd6e4;
++        padding: 10px 12px; border: 1px solid #39405a; border-radius: 4px;
++        font-size: 12px; line-height: 1.55; white-space: pre; min-width: 320px;
++      }
++      #gate-hud strong { color: #fff; }
++      #gate-controls { margin-top: 8px; display: flex; gap: 6px; }
++      #gate-controls button {
++        background: #2a3149; color: #dfe6f4; border: 1px solid #4a5478;
++        padding: 4px 10px; border-radius: 3px; cursor: pointer; font: inherit;
++      }
++      #gate-controls button:hover { background: #39426a; }
++      #gate-verdict { margin-top: 6px; font-weight: bold; }
++      .pass { color: #7fd98a; } .fail { color: #ff7a7a; } .pending { color: #e6c87a; }
++    </style>
++  </head>
++  <body>
++    <div id="gate-hud">booting…</div>
++    <script type="module" src="/src/gateMain.ts"></script>
++  </body>
++</html>
+diff --git a/src/gateMain.ts b/src/gateMain.ts
+new file mode 100644
+index 0000000..0519c22
+--- /dev/null
++++ b/src/gateMain.ts
+@@ -0,0 +1,546 @@
++﻿// BODYCOUNT M0 -- Pile gate (todo.md 1.E.8 / 1.E.9 / 1.E.10).
++// Drops 500 jointed ragdolls onto a flat plane and instruments settle quality:
++// settled fraction, speeds, pile height, spread, estimated angle of repose.
++// Poke test fires a shove at a bottom body; compression test drops 100 more.
++// Spike artifact -- lives in the vendored webphysics clone on purpose; the
++// clean vendor into BODYCOUNT/src/physics/avbd happens after the D-014 verdict.
++
++import * as THREE from 'three';
++import { PhysicsEngine } from './physics/PhysicsEngine';
++import { AVBD_FRICTION_STATIC } from './physics/avbdParams';
++import { applyReferenceAvbdConfig } from './app/avbdReferenceConfig';
++import { initRenderer } from './renderer/setup';
++import { createGroundPlane } from './scene/groundPlane';
++import { createRagdollFactory } from './scene/ragdollFactory';
++
++const COLLISION_GROUP_WORLD = 0x01;
++const COLLISION_GROUP_RAGDOLL = 0x04;
++
++const GATE_RAGDOLLS = 500;
++const COMPRESSION_RAGDOLLS = 100;
++const BODIES_PER_RAGDOLL = 10;
++const MAX_BODIES = 8192;
++
++const SPAWN_PER_LAYER = 25; // 5x5
++const SPAWN_GRID_SPACING = 2.3;
++const SPAWN_LAYER_HEIGHT = 2.4;
++const SPAWN_BASE_Y = 4.0;
++
++const SETTLE_SPEED = 0.15; // m/s -- body counts as settled below this
++const SETTLE_FRACTION_PASS = 0.9;
++const SETTLE_MAX_SPEED_PASS = 1.0;
++const MIN_PILE_HEIGHT_PASS = 1.0; // metres -- a sheet of bodies is not a pile
++const EXPLOSION_SPEED = 15.0; // m/s -- any body this fast after a poke = explosion
++const SETTLE_WAIT_S = 5.0;
++const POKE_WINDOW_S = 3.0;
++
++function hash01(seed: number): number {
++  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453123;
++  return x - Math.floor(x);
++}
++
++function quatFromEuler(x: number, y: number, z: number): [number, number, number, number] {
++  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'XYZ'));
++  return [q.x, q.y, q.z, q.w];
++}
++
++type GatePhase =
++  | 'raining'
++  | 'settling'
++  | 'settled'
++  | 'poked'
++  | 'poke-evaluated'
++  | 'compressing'
++  | 'compression-evaluated';
++
++type Verdicts = {
++  settle: string;
++  poke: string;
++  compression: string;
++};
++
++async function main(): Promise<void> {
++  const hud = document.getElementById('gate-hud')!;
++  const ctx = await initRenderer({ enableInspector: false });
++  ctx.controls.enabled = true;
++  ctx.camera.position.set(26, 14, 26);
++  ctx.controls.target.set(0, 2, 0);
++  ctx.controls.update();
++
++  ctx.scene.add(createGroundPlane());
++
++  const physics = new PhysicsEngine(ctx.device, {
++    maxBodies: MAX_BODIES,
++    gravity: [0, -9.81, 0],
++    substeps: 4,
++    deltaTime: 1 / 60,
++    pairManifoldSlots: 8,
++    solverIterations: 4,
++    // Dense-heap budgets: the avalanche demo's 24/40 overflow in a 500-ragdoll
++    // pile (bottom bodies contact far more neighbours than on a spread ramp).
++    maxPairsPerBodyBroadphase: 64,
++    maxContactsPerBodySolver: 96,
++    maxFixedStepsPerFrame: 1,
++    enableBvhBuild: true,
++    bvhBuildOnce: false,
++    bvhRebuildIntervalFrames: 1,
++    bvhWaitForGpuCompletion: false,
++    avbdFriction: AVBD_FRICTION_STATIC,
++    avbdBodySolveMode: 'colored',
++  });
++  applyReferenceAvbdConfig(physics);
++
++  // Static ground slab. The visual plane sits at y=0; slab top coincides.
++  physics.addBody({
++    position: [0, -1, 0],
++    halfExtents: [50, 1, 50],
++    mass: 0,
++    friction: AVBD_FRICTION_STATIC,
++    collisionGroup: COLLISION_GROUP_WORLD,
++    collisionMask: 0xff,
++  });
++
++  const ragdollFactory = createRagdollFactory({
++    scene: ctx.scene,
++    physics,
++    totalRagdolls: GATE_RAGDOLLS + COMPRESSION_RAGDOLLS,
++    collisionGroup: COLLISION_GROUP_RAGDOLL,
++    collisionMask: COLLISION_GROUP_WORLD | COLLISION_GROUP_RAGDOLL,
++    colorBucketCount: 24,
++    scale: 1.0,
++    defaultPose: 'standing',
++  });
++
++  let ragdollsSpawned = 0;
++  const firstDynamicBody = 1; // body 0 is the ground slab
++
++  const spawnRagdoll = (index: number, baseY: number): void => {
++    const layerIndex = Math.floor(index / SPAWN_PER_LAYER);
++    const slot = index % SPAWN_PER_LAYER;
++    const row = Math.floor(slot / 5);
++    const col = slot % 5;
++    const jx = (hash01(index * 13.1 + 0.7) - 0.5) * 0.9;
++    const jz = (hash01(index * 17.3 + 2.1) - 0.5) * 0.9;
++    const x = (col - 2) * SPAWN_GRID_SPACING + jx;
++    const z = (row - 2) * SPAWN_GRID_SPACING + jz;
++    const y = baseY + layerIndex * SPAWN_LAYER_HEIGHT + hash01(index * 23.7 + 4.9) * 0.8;
++    const yaw = (hash01(index * 29.9 + 7.0) - 0.5) * Math.PI;
++    const pitch = (hash01(index * 31.1 + 9.0) - 0.5) * 0.6;
++    const roll = (hash01(index * 37.7 + 11.0) - 0.5) * 0.6;
++    ragdollFactory.addRagdoll({
++      index,
++      rootPosition: [x, y, z],
++      rootQuaternion: quatFromEuler(pitch, yaw, roll),
++      linearVelocity: [0, 0, 0],
++    });
++    ragdollsSpawned++;
++  };
++
++  for (let i = 0; i < GATE_RAGDOLLS; i++) spawnRagdoll(i, SPAWN_BASE_Y);
++
++  // --- instrumentation state ---
++  let phase: GatePhase = 'raining';
++  const verdicts: Verdicts = { settle: 'pending', poke: 'not run', compression: 'not run' };
++  let paused = false;
++  let simTime = 0;
++  let settleTimerStart: number | null = null;
++  let pokeTime = 0;
++  let pokeWindowMaxSpeed = 0;
++  let compressionBaselineMeanY: number | null = null;
++  let compressionBaselineHeight: number | null = null;
++  let bottomCohort: number[] = [];
++  let readbackInFlight = false;
++  let frame = 0;
++  let lastFrameMs = 0;
++
++  type Metrics = {
++    dynamicCount: number;
++    meanSpeed: number;
++    maxSpeed: number;
++    settledFraction: number;
++    pileHeight: number;
++    spreadRadius: number;
++    angleOfReposeDeg: number;
++    bottomMeanY: number | null;
++  };
++  let metrics: Metrics | null = null;
++
++  let readbackFailures = 0;
++  const safeReadStates = async () => {
++    try {
++      return await physics.readRigidBodyStatesAsync(ctx.renderer);
++    } catch (err) {
++      // Buffers can be GPU-unrealized in the first frames; render once to
++      // force attribute realization, then retry on the next sample cycle.
++      readbackFailures++;
++      if (readbackFailures <= 3) console.warn('[GATE] readback skipped:', err);
++      try { ctx.renderer.render(ctx.scene, ctx.camera); } catch { /* ignore */ }
++      return null;
++    }
++  };
++
++  const sampleMetrics = async (): Promise<void> => {
++    if (readbackInFlight) return;
++    readbackInFlight = true;
++    try {
++      const states = await safeReadStates();
++      if (!states) return;
++      const dyn = states.filter((s) => s.inverseMass > 0);
++      if (dyn.length === 0) return;
++      let meanSpeed = 0;
++      let maxSpeed = 0;
++      let settled = 0;
++      let pileHeight = 0;
++      let cx = 0;
++      let cz = 0;
++      for (const s of dyn) {
++        const speed = Math.hypot(s.velocity[0], s.velocity[1], s.velocity[2]);
++        meanSpeed += speed;
++        if (speed > maxSpeed) maxSpeed = speed;
++        if (speed < SETTLE_SPEED) settled++;
++        if (s.position[1] > pileHeight) pileHeight = s.position[1];
++        cx += s.position[0];
++        cz += s.position[2];
++      }
++      meanSpeed /= dyn.length;
++      cx /= dyn.length;
++      cz /= dyn.length;
++      const radii = dyn
++        .map((s) => Math.hypot(s.position[0] - cx, s.position[2] - cz))
++        .sort((a, b) => a - b);
++      const spreadRadius = radii[Math.floor(radii.length * 0.9)] ?? 0;
++      let bottomMeanY: number | null = null;
++      if (bottomCohort.length > 0) {
++        const byBody = new Map(states.map((s) => [s.body, s]));
++        let sum = 0;
++        let n = 0;
++        for (const b of bottomCohort) {
++          const s = byBody.get(b);
++          if (s) { sum += s.position[1]; n++; }
++        }
++        bottomMeanY = n > 0 ? sum / n : null;
++      }
++      metrics = {
++        dynamicCount: dyn.length,
++        meanSpeed,
++        maxSpeed,
++        settledFraction: settled / dyn.length,
++        pileHeight,
++        spreadRadius,
++        angleOfReposeDeg: spreadRadius > 0 ? (Math.atan2(pileHeight, spreadRadius) * 180) / Math.PI : 0,
++        bottomMeanY,
++      };
++      if (phase === 'poked' && metrics.maxSpeed > pokeWindowMaxSpeed) {
++        pokeWindowMaxSpeed = metrics.maxSpeed;
++      }
++      // Capture the bottom cohort once settled, for the compression test.
++      if (phase === 'settled' && bottomCohort.length === 0) {
++        bottomCohort = states
++          .filter((s) => s.inverseMass > 0)
++          .sort((a, b) => a.position[1] - b.position[1])
++          .slice(0, 50)
++          .map((s) => s.body);
++      }
++    } finally {
++      readbackInFlight = false;
++    }
++  };
++
++  const evaluateSettle = (m: Metrics, label: 'settle' | 'compression'): string => {
++    const checks = [
++      [`settledFraction ${(m.settledFraction * 100).toFixed(1)}% >= ${SETTLE_FRACTION_PASS * 100}%`, m.settledFraction >= SETTLE_FRACTION_PASS],
++      [`maxSpeed ${m.maxSpeed.toFixed(2)} <= ${SETTLE_MAX_SPEED_PASS}`, m.maxSpeed <= SETTLE_MAX_SPEED_PASS],
++      [`pileHeight ${m.pileHeight.toFixed(2)}m >= ${MIN_PILE_HEIGHT_PASS}m`, m.pileHeight >= MIN_PILE_HEIGHT_PASS],
++    ] as const;
++    const pass = checks.every(([, ok]) => ok);
++    const detail = checks.map(([txt, ok]) => `${ok ? 'OK' : 'X'} ${txt}`).join(' | ');
++    console.info(`[GATE ${label}] ${pass ? 'PASS' : 'FAIL'} -- ${detail}`);
++    return pass ? `PASS (${detail})` : `FAIL (${detail})`;
++  };
++
++  const pokeBottomBody = async (): Promise<void> => {
++    if (!metrics) return;
++    {
++      const states = await physics.readRigidBodyStatesAsync(ctx.renderer);
++      if (!states) return;
++      const dyn = states.filter((s) => s.inverseMass > 0 && s.body >= firstDynamicBody);
++      let cx = 0; let cz = 0;
++      for (const s of dyn) { cx += s.position[0]; cz += s.position[2]; }
++      cx /= dyn.length; cz /= dyn.length;
++      const candidates = dyn
++        .filter((s) => Math.hypot(s.position[0] - cx, s.position[2] - cz) < 3.0)
++        .sort((a, b) => a.position[1] - b.position[1]);
++      const target = candidates[0];
++      if (!target) return;
++      physics.setBodyPose(target.body, target.position, undefined, [5.0, 2.0, 0.0], [3.0, 0.0, 0.0]);
++      phase = 'poked';
++      pokeTime = simTime;
++      pokeWindowMaxSpeed = 0;
++      verdicts.poke = 'pending';
++      console.info(`[GATE poke] shoved body ${target.body} at y=${target.position[1].toFixed(2)}`);
++    }
++  };
++
++  const dropCompressionWave = (): void => {
++    if (ragdollsSpawned >= GATE_RAGDOLLS + COMPRESSION_RAGDOLLS) return;
++    compressionBaselineMeanY = metrics?.bottomMeanY ?? null;
++    compressionBaselineHeight = metrics?.pileHeight ?? null;
++    const baseY = (metrics?.pileHeight ?? 4) + 4.0;
++    for (let i = 0; i < COMPRESSION_RAGDOLLS; i++) {
++      spawnRagdoll(GATE_RAGDOLLS + i, baseY);
++    }
++    phase = 'compressing';
++    settleTimerStart = null;
++    verdicts.compression = 'pending';
++    console.info(`[GATE compression] dropped ${COMPRESSION_RAGDOLLS} ragdolls from y=${baseY.toFixed(1)}; baseline bottomMeanY=${compressionBaselineMeanY?.toFixed(3) ?? 'n/a'} pileHeight=${compressionBaselineHeight?.toFixed(2) ?? 'n/a'}`);
++  };
++
++  // --- controls ---
++  const controlsDiv = document.createElement('div');
++  controlsDiv.id = 'gate-controls';
++  const mkButton = (label: string, onClick: () => void): void => {
++    const b = document.createElement('button');
++    b.textContent = label;
++    b.addEventListener('click', onClick);
++    controlsDiv.appendChild(b);
++  };
++  mkButton('Poke bottom (P)', pokeBottomBody);
++  mkButton('Drop +100 (D)', dropCompressionWave);
++  mkButton('Pause (Space)', () => { paused = !paused; });
++  hud.after(controlsDiv);
++  window.addEventListener('keydown', (e) => {
++    if (e.code === 'KeyP') pokeBottomBody();
++    if (e.code === 'KeyD') dropCompressionWave();
++    if (e.code === 'Space') { e.preventDefault(); paused = !paused; }
++  });
++
++  const verdictClass = (v: string): string =>
++    v.startsWith('PASS') ? 'pass' : v.startsWith('FAIL') ? 'fail' : 'pending';
++
++  const renderHud = (): void => {
++    const m = metrics;
++    const lines = [
++      `<strong>BODYCOUNT M0 pile gate</strong>  phase=${phase}${paused ? '  [PAUSED]' : ''}`,
++      `ragdolls ${ragdollsSpawned}  bodies ${physics.getBodyCount()}  t=${simTime.toFixed(1)}s`,
++      `frame ${lastFrameMs.toFixed(1)} ms  solver ${physics.stats.solverMs.toFixed(1)} ms  broadphase ${physics.stats.broadPhaseMs.toFixed(1)} ms`,
++      m
++        ? `speed mean ${m.meanSpeed.toFixed(3)} max ${m.maxSpeed.toFixed(2)} m/s  settled ${(m.settledFraction * 100).toFixed(1)}%`
++        : 'sampling...',
++      m
++        ? `pile height ${m.pileHeight.toFixed(2)} m  spread r90 ${m.spreadRadius.toFixed(2)} m  repose ~ ${m.angleOfReposeDeg.toFixed(1)}deg`
++        : '',
++      m?.bottomMeanY != null ? `bottom-50 mean y ${m.bottomMeanY.toFixed(3)} m` : '',
++      `<span id="gate-verdict">1.E.8 settle: <span class="${verdictClass(verdicts.settle)}">${verdicts.settle}</span>`,
++      `poke:  <span class="${verdictClass(verdicts.poke)}">${verdicts.poke}</span>`,
++      `1.E.9 compress: <span class="${verdictClass(verdicts.compression)}">${verdicts.compression}</span></span>`,
++    ];
++    hud.innerHTML = lines.filter((l) => l !== '').join('\n');
++  };
++
++  // --- phase machine, driven off sampled metrics ---
++  const updatePhase = (): void => {
++    const m = metrics;
++    if (!m) return;
++    if (phase === 'raining' && m.maxSpeed < 3.0 && m.pileHeight < SPAWN_BASE_Y + 2) {
++      phase = 'settling';
++      settleTimerStart = simTime;
++    }
++    if (phase === 'settling') {
++      if (m.settledFraction < 0.5) {
++        settleTimerStart = simTime; // still moving; restart the clock
++      } else if (settleTimerStart !== null && simTime - settleTimerStart >= SETTLE_WAIT_S) {
++        verdicts.settle = evaluateSettle(m, 'settle');
++        phase = 'settled';
++      }
++    }
++    if (phase === 'poked' && simTime - pokeTime >= POKE_WINDOW_S) {
++      const noExplosion = pokeWindowMaxSpeed < EXPLOSION_SPEED;
++      const resettled = m.settledFraction >= 0.8;
++      const pass = noExplosion && resettled;
++      verdicts.poke = `${pass ? 'PASS' : 'FAIL'} (windowMax ${pokeWindowMaxSpeed.toFixed(2)} m/s ${noExplosion ? '<' : '>='} ${EXPLOSION_SPEED}; resettled ${(m.settledFraction * 100).toFixed(1)}%)`;
++      console.info(`[GATE poke] ${verdicts.poke}`);
++      phase = 'poke-evaluated';
++    }
++    if (phase === 'compressing') {
++      if (m.settledFraction < 0.5) {
++        settleTimerStart = simTime;
++      } else if (settleTimerStart !== null && simTime - settleTimerStart >= SETTLE_WAIT_S) {
++        const settleResult = evaluateSettle(m, 'compression');
++        let compressionNote = 'bottom cohort unavailable';
++        if (compressionBaselineMeanY != null && m.bottomMeanY != null) {
++          const delta = compressionBaselineMeanY - m.bottomMeanY;
++          compressionNote = `bottom-50 mean y ${compressionBaselineMeanY.toFixed(3)} -> ${m.bottomMeanY.toFixed(3)} (delta ${delta >= 0 ? '-' : '+'}${Math.abs(delta).toFixed(3)} m)`;
++          console.info(`[GATE compression] ${compressionNote}`);
++        }
++        verdicts.compression = `${settleResult} | ${compressionNote}`;
++        phase = 'compression-evaluated';
++      } else if (settleTimerStart === null) {
++        settleTimerStart = simTime;
++      }
++    }
++  };
++
++  const stepSim = (): void => {
++    physics.step(physics.config.deltaTime, ctx.renderer);
++    simTime += physics.config.deltaTime;
++  };
++
++  let lastTime = performance.now();
++  const animate = (): void => {
++    requestAnimationFrame(animate);
++    const now = performance.now();
++    lastFrameMs = now - lastTime;
++    lastTime = now;
++    if (!paused) stepSim();
++    for (const set of ragdollFactory.trackedVisualSets) set.syncVisuals(physics);
++    frame++;
++    if (frame % 30 === 0) void sampleMetrics();
++    updatePhase();
++    renderHud();
++    ctx.renderer.render(ctx.scene, ctx.camera);
++  };
++  animate();
++
++  // Autorun (?auto=1): drives the full gate protocol unattended —
++  // rain -> settle verdict -> poke -> poke verdict -> +100 -> compression
++  // verdict — via a MessageChannel pump, which (unlike rAF / setTimeout)
++  // is not throttled when the tab is hidden. Final report lands on
++  // window.__gateReport for the harness to poll.
++  const autorun = new URLSearchParams(location.search).get('auto') === '1';
++  if (autorun) {
++    const SETTLE_TIMEOUT_S = 90;
++    const COMPRESS_TIMEOUT_S = 150;
++    const pump = new MessageChannel();
++    let pumpSteps = 0;
++    let pokeIssued = false;
++    let dropIssued = false;
++    const log: object[] = [];
++    const snapshot = () => ({
++      t: +simTime.toFixed(1),
++      phase,
++      m: metrics && {
++        settled: +metrics.settledFraction.toFixed(3),
++        mean: +metrics.meanSpeed.toFixed(3),
++        max: +metrics.maxSpeed.toFixed(2),
++        pileH: +metrics.pileHeight.toFixed(2),
++        spread: +metrics.spreadRadius.toFixed(2),
++        bottomY: metrics.bottomMeanY != null ? +metrics.bottomMeanY.toFixed(3) : null,
++      },
++    });
++    const finish = (timedOut: boolean) => {
++      (window as any).__gateReport = {
++        done: true,
++        timedOut,
++        simTime: +simTime.toFixed(1),
++        verdicts: { ...verdicts },
++        final: snapshot(),
++        log,
++      };
++      console.info('[GATE] AUTORUN COMPLETE', JSON.stringify({ timedOut, verdicts }));
++    };
++    pump.port1.onmessage = () => {
++      void (async () => {
++        if (phase === 'compression-evaluated') { finish(false); return; }
++        if (simTime > SETTLE_TIMEOUT_S && (phase === 'raining' || phase === 'settling')) {
++          verdicts.settle = `FAIL (never settled by t=${SETTLE_TIMEOUT_S}s: ${JSON.stringify(snapshot().m)})`;
++          console.info(`[GATE settle] ${verdicts.settle}`);
++          finish(true);
++          return;
++        }
++        if (simTime > COMPRESS_TIMEOUT_S) {
++          if (verdicts.compression === 'pending') verdicts.compression = `FAIL (timeout at t=${COMPRESS_TIMEOUT_S}s)`;
++          finish(true);
++          return;
++        }
++        if (!paused) {
++          for (let i = 0; i < 30; i++) stepSim();
++          pumpSteps += 30;
++          await sampleMetrics();
++          updatePhase();
++          renderHud();
++          if (pumpSteps % 300 === 0) log.push(snapshot());
++          if (phase === 'settled' && !pokeIssued) { pokeIssued = true; await pokeBottomBody(); }
++          if (phase === 'poke-evaluated' && !dropIssued) { dropIssued = true; dropCompressionWave(); }
++          pump.port2.postMessage(0);
++        } else {
++          setTimeout(() => pump.port2.postMessage(0), 250);
++        }
++      })();
++    };
++    pump.port2.postMessage(0);
++    console.info('[GATE] autorun engaged');
++  }
++
++  // Scripted driver for automated gate runs (rAF is throttled in hidden
++  // tabs, so the harness drives the sim explicitly via window.__gate).
++  (window as any).__gate = {
++    // Advance n fixed steps, sampling metrics + phase machine every 30.
++    step: async (n: number): Promise<string> => {
++      for (let i = 0; i < n; i++) {
++        stepSim();
++        if ((i + 1) % 30 === 0 || i === n - 1) {
++          await sampleMetrics();
++          updatePhase();
++        }
++      }
++      renderHud();
++      return hud.textContent ?? '';
++    },
++    sample: async (): Promise<Metrics | null> => {
++      await sampleMetrics();
++      updatePhase();
++      renderHud();
++      return metrics;
++    },
++    poke: pokeBottomBody,
++    drop: dropCompressionWave,
++    state: () => ({ phase, verdicts: { ...verdicts }, simTime, ragdollsSpawned, metrics, stats: { ...physics.stats } }),
++    // Per-body diagnostics: where is the residual energy?
++    detail: async () => {
++      const states = await safeReadStates();
++      if (!states) return null;
++      const dyn = states.filter((s) => s.inverseMass > 0);
++      let cx = 0; let cz = 0;
++      for (const s of dyn) { cx += s.position[0]; cz += s.position[2]; }
++      cx /= dyn.length; cz /= dyn.length;
++      const withSpeed = dyn.map((s) => ({
++        body: s.body,
++        speed: Math.hypot(s.velocity[0], s.velocity[1], s.velocity[2]),
++        angSpeed: Math.hypot(s.angularVelocity[0], s.angularVelocity[1], s.angularVelocity[2]),
++        y: s.position[1],
++        r: Math.hypot(s.position[0] - cx, s.position[2] - cz),
++      }));
++      const buckets = [0.15, 0.5, 1, 3, 10, Infinity];
++      const histogram = buckets.map((max, i) => {
++        const min = i === 0 ? 0 : buckets[i - 1];
++        return { range: `${min}-${max === Infinity ? 'inf' : max}`, count: withSpeed.filter((s) => s.speed >= min && s.speed < max).length };
++      });
++      const fastest = [...withSpeed].sort((a, b) => b.speed - a.speed).slice(0, 15)
++        .map((s) => ({ body: s.body, speed: +s.speed.toFixed(2), angSpeed: +s.angSpeed.toFixed(2), y: +s.y.toFixed(2), r: +s.r.toFixed(2) }));
++      const belowGround = withSpeed.filter((s) => s.y < -0.5).length;
++      const escaped = withSpeed.filter((s) => s.r > 25).length;
++      return { histogram, fastest, belowGround, escaped, dynamicCount: dyn.length };
++    },
++    // Live solver tuning for spike experiments.
++    tune: (opts: { iterations?: number; substeps?: number; pairSweeps?: number; preventDropout?: boolean; friction?: number }) => {
++      if (opts.iterations !== undefined) physics.setSolverIterations(opts.iterations);
++      if (opts.substeps !== undefined) physics.setSubsteps(opts.substeps);
++      if (opts.pairSweeps !== undefined) physics.setAvbdPairSweeps(opts.pairSweeps);
++      if (opts.preventDropout !== undefined) physics.setAvbdPreventPenetratingNormalDropout(opts.preventDropout);
++      if (opts.friction !== undefined) physics.setAvbdFriction(opts.friction);
++      return {
++        iterations: physics.getSolverIterations(),
++        substeps: physics.getSubsteps(),
++        pairSweeps: physics.getAvbdPairSweeps(),
++        preventDropout: physics.getAvbdPreventPenetratingNormalDropout(),
++        friction: physics.getAvbdFriction(),
++      };
++    },
++  };
++}
++
++main().catch((err: unknown) => {
++  const hud = document.getElementById('gate-hud');
++  if (hud) hud.textContent = `BOOT FAILED: ${err instanceof Error ? err.message : String(err)}`;
++  console.error(err);
++});
+-- 
+2.48.1.windows.1
+

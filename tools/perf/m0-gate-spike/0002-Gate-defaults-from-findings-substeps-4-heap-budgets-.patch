@@ -1,0 +1,28 @@
+From 96d3cd6c2a4f91f5ce5cb4a075b8a5ff2c357c43 Mon Sep 17 00:00:00 2001
+From: ERON <x@aixrar.com>
+Date: Tue, 9 Jun 2026 22:27:27 -0700
+Subject: [PATCH 2/2] Gate defaults from findings: substeps=4, heap budgets
+ 64/96, autorun protocol driver
+
+---
+ src/gateMain.ts | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/gateMain.ts b/src/gateMain.ts
+index 0519c22..fa3069f 100644
+--- a/src/gateMain.ts
++++ b/src/gateMain.ts
+@@ -89,6 +89,10 @@ async function main(): Promise<void> {
+     avbdBodySolveMode: 'colored',
+   });
+   applyReferenceAvbdConfig(physics);
++  // Gate finding 2026-06-09: at reference substeps=1 a 500-ragdoll heap never
++  // converges (plateaus ~64% settled with 6-10 m/s interior pops). substeps=4
++  // is the load-bearing stability knob; reference config must not override it.
++  physics.setSubsteps(4);
+ 
+   // Static ground slab. The visual plane sits at y=0; slab top coincides.
+   physics.addBody({
+-- 
+2.48.1.windows.1
+
