@@ -26,13 +26,13 @@ Two physics worlds live here:
 - `physics/avbd/` — WebGPU compute solver (Triglav `webphysics` fork) for the pile and any settled bodies. Promotion logic between the two worlds lives in `physics/promotion.ts`.
 
 ### `camera/`
-Logarithmic-depth + origin-shifting camera controller. The orbital→ground transition is here. Eased Bezier paths in (lat, lon, alt, look-at), not linear lerps.
+Reversed-Z depth + camera-relative floating-origin controller (D-015). The orbital→ground transition is here. Eased Bezier paths in (lat, lon, alt, look-at), not linear lerps.
 
 ### `data/`
 Markdown table parser, typed `EventRecord` types, GPS → ECEF conversion, taxonomy/timeline loaders. The parsed corpus is read-only at runtime; mutation belongs in the source `.md` files.
 
 ### `audio/`
-Howler.js bus topology, spatial panners, impact-bed scaling logic. No drums. No rhythmic cues.
+Raw Web Audio bus topology (PannerNode, HRTF), impact-bed scaling logic. No Howler (D-016). No drums. No rhythmic cues.
 
 ### `assets/`
 Compressed runtime assets only: glTF + Draco + KTX2/Basis + meshopt outputs, palette PNGs, foley OGG/MP3. Blender source (`.blend`) lives outside the repo (per `.gitignore`).

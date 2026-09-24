@@ -14,14 +14,12 @@
     "validate-data": "node tools/data/validate.mjs"
   },
   "dependencies": {
-    "@dimforge/rapier3d-compat": "^0.19.3",
-    "3d-tiles-renderer": "^0.4.24",
-    "howler": "^2.2.4",
-    "three": "^0.184.0"
+    "@dimforge/rapier3d-compat": "^0.20.0",
+    "3d-tiles-renderer": "^0.5.3",
+    "three": "^0.186.0"
   },
   "devDependencies": {
-    "@types/howler": "^2.2.12",
-    "@types/three": "^0.184.0",
+    "@types/three": "^0.186.0",
     "@typescript-eslint/eslint-plugin": "^8.59.0",
     "@typescript-eslint/parser": "^8.59.0",
     "eslint": "^10.2.1",

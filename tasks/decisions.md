@@ -4,6 +4,60 @@ Load-bearing technical decisions. One entry per decision. Each entry: **what**, 
 
 ---
 
+## D-018 — Custom TSL ink pass over color/normal/ID MRT; three r186 minimum (extends D-005)
+**Date:** 2026-09-23
+**Status:** committed
+
+**Decision.** Outlines are one custom TSL "ink" node in a `RenderPipeline`. It detects edges from **object-ID ∪ depth ∪ view-normal** discontinuities, rendered in a single `pass()` with `mrt()`: color, `packNormalToRGB(normalView)`, and a per-body ID attachment (from `instanceIndex`/storage buffer, cleared via `MRTNode.setClearColor`). Line width scales with view depth. Heavy silhouettes use dilation or jump-flood. Bands come from `MeshToonNodeMaterial` with a 2–3-step `gradientMap`, or from an `outputNode` override (Bruno's pattern) where palette control needs it. Minimum three version is **r186**, which is installed.
+
+**Why.** Three r186 fixes `ToonLightingModel` (#34247): on r184 the terminator band moved with the camera, a visible cel defect. None of three's built-in outline options fits. `toonOutlinePass` is inverted hull, banned by D-005. `OutlineNode` is a selection glow. `sobel()` reads color luminance only. The **ID term** is the addition D-005 lacked. Depth+normal alone misses lines between two overlapping same-material bodies lying at similar depth, which is the typical case inside the pile. SOA: `tasks/soa-2026-09-23.md` §Rendering.
+
+**Alternatives weighed.** Port `manbust/three-js-toon-shader` directly: rejected, it is WebGL/three 0.160. Inverted hull on the static globe only: rejected, because two ink grammars would visibly disagree. One pass inks everything.
+
+**Reversal cost.** Low. It is a post-process node.
+
+---
+
+## D-017 — The pile solver is ours; island sleep is the settle layer; Rapier 0.20 for heroes (refines D-004, D-014)
+**Date:** 2026-09-23
+**Status:** committed
+
+**Decision.**
+1. Vendor webphysics `96b043c` into `src/physics/avbd/` and **own it outright**. Upstream has been dormant since 2026-04-16, no fork is ahead, and no engine offers WebGPU + joints + sleep today.
+2. Build D-014's "tier demotion" as **persistent-island sleep**, the Box2D v3 / Rapier 0.35 pattern: union-find over the contact/joint graph, and a cluster freezes only when *every* member is under threshold. Start from upstream's deliberately removed per-body GPU sleep stage (`6cb1402`, `src/physics/gpu/sleep.ts`, 142 lines: linear/angular thresholds, timer, wake-impulse threshold) and add islands on top. Per-body sleep inside a still-moving heap pops.
+3. Hero ragdolls in flight use **Rapier 0.20** (installed): island sleep, sweep CCD on by default, SIMD. Watch the 400 units/s per-substep speed cap against ballistic launch speeds.
+4. CPU fallback if the island-sleep gate fails: **JoltPhysics.js 1.1.0** (full ragdoll API, islands, multithreaded WASM), then Box3D. This replaces D-004's Rapier-capped fallback. Re-check `dimforge/nexus` for JS bindings in Q1 2027.
+
+**Why.** SOA `tasks/soa-2026-09-23.md` §Physics. The fork's biggest gap, sleep, has a known-good starting point in its own history.
+
+**Reversal cost.** Medium. Everything sits behind the `createSolver/addBody/step/getPositions` wrapper.
+
+---
+
+## D-016 — Audio on raw Web Audio; Howler dropped
+**Date:** 2026-09-23
+**Status:** committed
+
+**Decision.** Spatial audio uses Web Audio directly: `PannerNode` with HRTF, our own bus graph, and an impact-bed collapse above ~16 voices. Tone.js 15 is allowed if scheduling needs it. Howler was uninstalled.
+
+**Why.** Howler's last release was 2023-09-19. We use none of its features that raw Web Audio lacks. Resonance Audio is archived.
+
+**Reversal cost.** Trivial. No audio code exists.
+
+---
+
+## D-015 — Reversed-Z depth + camera-relative floating origin (supersedes D-006's log-depth clause)
+**Date:** 2026-09-23
+**Status:** committed
+
+**Decision.** `WebGPURenderer({ reversedDepthBuffer: true })` (depth32float), **not** `logarithmicDepthBuffer`. Floating origin: the camera stays at the origin and a world group shifts, with high-precision ECEF held in doubles CPU-side. This replaces the ~50 km origin-shift threshold. The DoF-bloom transition mask from D-006 remains available and is only needed if a seam is ever visible.
+
+**Why.** Log depth writes depth from the fragment shader, which disables early-Z (a user measured a ~50% fps loss). Reversed depth was hardened across r184–r186. Known gap: the `polygonOffset` fix under reversed depth (#34606) lands in **r187**. Terrain-hugging tombstones and decals wait for r187 or use geometric offsets.
+
+**Reversal cost.** Low today. No camera code exists yet.
+
+---
+
 ## D-014 — M0 pile-gate verdict: AVBD-WebGPU viable; substeps is the stability knob; tier-demotion is the settle layer
 **Date:** 2026-06-09
 **Status:** committed (M0 gate run; evidence below)
