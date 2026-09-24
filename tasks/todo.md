@@ -35,29 +35,18 @@
 
 ---
 
-## ⚠ Needs your call (design, not engineering)
+## Design rulings (2026-09-23)
 
-Default recommendations are marked. No code depends on these until M1.5, so there is time. I will not edit the design spec until you rule.
-
-**Q1. Numbing.** 2026 studies find that compassion falls as counts rise, and that **mixing statistics with individual stories performed worst** (Lee-Robbins & Adar 2026). 1:1 mapping *does* help people comprehend scale (Lee et al. 2020). Zooming between one person and the aggregate looks promising (Chauvergne et al. 2026).
-- *Recommendation:* keep 1:1 bodies. Frame the pile as **scale comprehension**, not an empathy engine. Open each site with **one identifiable life, presented on its own and kept apart from the count**, then release the count. The user can zoom from person to pile and back.
-- This adds per-event content work (one sourced individual per event) to Phase 2's journalism layer.
-
-**Q2. Floppiness vs. weight.** The design spec asks for "Boneless Girl" floppiness. The ragdoll-ethics literature (Phillips) says limb-flop and glitch are exactly what tip bodies into comedy, which is our #1 failure mode.
-- *Recommendation:* **weight over flop.** Heavy damping, no bounce, no rubber limbs. Bodies land like mass, not like dolls. Keep "unsettling physicality" through settling and compression, not through flailing. Decide at the 1.E.10 watch, where you'll see it.
-
-**Q3. Journalism surface.** *Recommendation:* adopt all of these as M2 requirements.
-- A per-tombstone **source card** with count, **low–high range** (answering Cairo's "false certainty" critique of Periscopic), sources, access date, causal-chain statement and permalink.
-- A public **methodology page** and **corrections log**.
-- A **short, factual, non-blocking** content note. Evidence says dramatic warnings backfire.
-- Constant **pause / exit / "show as number"** controls.
+- **Q1 accepted.** Keep 1:1 bodies, framed as scale comprehension. Every site opens with **one identifiable life**, kept apart from the count, and the user can zoom between person and pile. This adds per-event individual sourcing to the Phase 2 journalism layer. Design spec §4 updated.
+- **Q2 ruled "both — slightly unreal"** (D-019). Full weight, plus uncanny over-flexible joints: "a visceral play on how flexible the morals were that led there." It needs **joint cone/twist limits set past anatomical range**. Upstream has spherical (unlimited) joints only, so this is new M1.1 work.
+- **Q3 accepted.** Source cards with low–high ranges, a methodology page, a corrections log, a short non-blocking content note, and persistent pause/exit/"show as number". This is an M2 requirement; the gray-box card is M1.4.
 
 ---
 
 ## Phase 1 — milestone ladder
 
 ### M0 close-out
-- [ ] **1.E.10** 30-second silent watch of a settled pile, on your GPU in a visible tab. Apply the patches (see `tools/perf/m0-gate-spike/README.md`) or use the existing clone: `npm run dev` there, then open `/gate.html`. This also decides Q2.
+- [ ] **1.E.10** 30-second silent watch of a settled pile, on your GPU in a visible tab, via the in-repo gate harness (M1.0). Judge it against D-019: heavy, with uncanny flex, never comic.
 
 ### M1 — Thin thread (gray-box, end to end)
 
@@ -69,6 +58,7 @@ Default recommendations are marked. No code depends on these until M1.5, so ther
 **M1.1 Island sleep — the settle layer (D-017).** This is the remaining physics risk.
 - [ ] Revive upstream's GPU sleep stage (`git show 6cb1402`) against our vendored copy.
 - [ ] Add persistent islands: union-find over contacts and joints; a cluster sleeps only when every member is below threshold; the whole island wakes on impulse.
+- [ ] **Joint limits (D-019):** cone + twist limits on the AVBD spherical joint, set past anatomical range (+15–30° to start). Heavy damping and zero restitution on body parts.
 - [ ] **Gate (re-runs 1.E.8 strict):** a settled 500-ragdoll heap reaches ≥ 90% asleep with max speed < 1 m/s. A new body landing wakes only its island, with no pop. Solver cost drops as the heap sleeps; record the curve. **Fail path:** JoltPhysics.js 1.1.0 prototype (D-017 §4).
 
 **M1.2 Cel + ink pipeline (D-018).**
@@ -112,7 +102,7 @@ Default recommendations are marked. No code depends on these until M1.5, so ther
   - a text equivalent for every site
   - keyboard + screen-reader navigation
   - mobile quality presets
-- [ ] Per-event individual-life opener if Q1 is accepted.
+- [ ] Per-event individual-life opener (Q1): one named, sourced person, shown apart from the count, before the count releases.
 - [ ] Cold first-time-viewer test. "Ragdolls", "characters" or "cool demo" = fail, iterate.
 
 ### M3 — Phase 1 exit (all must hold)

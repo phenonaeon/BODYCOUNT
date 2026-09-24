@@ -4,6 +4,36 @@ Load-bearing technical decisions. One entry per decision. Each entry: **what**, 
 
 ---
 
+## D-019 — Body character: full weight, uncanny flex ("the morals bent first")
+**Date:** 2026-09-23
+**Status:** committed (user ruling on plan v0.3 Q2; Q1 and Q3 accepted as recommended)
+
+**Decision.** Bodies get **both** mass and flex, and read as *slightly unreal*.
+- **Weight:**
+  - Mass-correct parts.
+  - Heavy linear and angular damping.
+  - Zero restitution.
+  - Landing reads as mass arriving, and the pile compresses.
+- **Flex:**
+  - Joint limits set slightly **beyond** anatomical range.
+  - Low joint stiffness, so limbs fold where they shouldn't.
+  - The motion is slow and final: never springy, never fast, never jittery.
+- **Meaning:** the unreality is a visceral play on how flexible the morals were that led there. The body bends the way the justification bent.
+
+**Engineering consequences.**
+- Joint limits (cone/twist) become a solver requirement. Upstream webphysics has only spherical (unlimited) and fixed joints. Unlimited spherical reads as boneless and rag-like, which is the comic failure. Deliberately *over*-limited reads as the intended unreal. Adding cone-twist limits to the AVBD joint constraint is new M1.1 work.
+- Tuning targets become measurable:
+  - Post-impact angular velocity decays fast.
+  - No bounce after first contact.
+  - Joint-angle excess over anatomical limits is visible but bounded (starting point +15–30°).
+- The comedy check at 1.E.10 now judges *this* character, not generic ragdoll physics.
+
+**Why.** The user resolved the tension between the design spec ("Boneless Girl floppiness") and the ragdoll-ethics research (limb-flop reads as comedy) by assigning each property a job. Weight carries "these are bodies". Controlled, unreal flex carries the thesis.
+
+**Reversal cost.** Low. These are tuning constants plus one joint-limit feature.
+
+---
+
 ## D-018 — Custom TSL ink pass over color/normal/ID MRT; three r186 minimum (extends D-005)
 **Date:** 2026-09-23
 **Status:** committed

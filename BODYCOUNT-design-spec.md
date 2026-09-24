@@ -68,8 +68,9 @@ As each casualty event occurs:
 - A **body-representation / sprite** for that casualty is **violently flung "upward"** from that spot
 - The body **arcs ballistically** — describing a parabolic/balletic trajectory
 - The arc carries the body toward an **accruing pile**
-- Physics style: **Boneless Girl** — ragdoll, soft-body, floppy, unsettling physicality
-- Not cartoon. Not sanitised. The floppiness is the point — these are bodies, not numbers
+- Physics style: **weight AND flex — slightly unreal** (ruled 2026-09-23, D-019). Bodies carry full *mass*: they land heavy, don't bounce, settle and compress like real weight. Their *joints* are **uncannily over-flexible** — bending a little past what a body should allow, folding where it shouldn't. The unreality is the point: **a visceral play on how flexible the morals were that led there.** The body bends the way the justification bent.
+- Not cartoon. Not sanitised. Not comic: the flex is slow, heavy, and final — never springy, rubbery, jittery, or quick. Weight sells that these are bodies; flex tells you what was done to them.
+- **Before anything else at each site: one identifiable life** (ruled 2026-09-23, Q1). A single named, sourced individual presented on their own terms and kept apart from the count. Only then does the count release. The user can zoom between the person and the pile. The 1:1 pile is for **comprehending scale**, not a claim to manufacture empathy (see `tasks/soa-2026-09-23.md` on statistical numbing).
 
 ### 5. THE PILE — Physics Simulation
 
@@ -122,7 +123,8 @@ At orbital zoom level:
 - **3D engine**: Three.js r170+ via `three/webgpu`, TSL shading (per `tasks/decisions.md` D-001).
 - **Earth model**: Stylized geospatial Earth through the BODYCOUNT cel/ink pipeline. Real spatial data (vector coastlines, country polygons, elevation, optionally 3D tiles as hidden geometry source) may drive the geometry; **no visible layer ships in raw photoreal form** (per style bible §16).
 - **Physics**: Cannon.js, Ammo.js, or Rapier for ragdoll/soft-body simulation
-- **Body sprites**: Simplified humanoid ragdolls with Boneless Girl-style joint looseness — high joint flexibility, low damping, exaggerated flop
+- **Body sprites**: Simplified humanoid ragdolls. Mass-correct and heavily damped (weight); joint limits set slightly *beyond* anatomical range (unreal flex, D-019). No bounce, no rubber, no fast flailing.
+- **Journalism surface** (ruled 2026-09-23, Q3): per-tombstone source card (count, low–high range, sources, access date, causal chain, permalink); public methodology page and corrections log; short factual non-blocking content note; persistent pause / exit / "show as number" controls.
 - **Performance**: Body pile will need LOD/instancing — thousands of ragdoll bodies is computationally expensive. May need to transition older bodies to static mesh once settled.
 - **Timeline data**: Driven by BODYCOUNT-timeline.md annualized data
 - **Event data**: Driven by BODYCOUNT-taxonomy.md (GPS coordinates, death tolls, dates, descriptions)
