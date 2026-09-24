@@ -57,7 +57,6 @@ export class BroadPhaseStage {
   private readonly aabbPositionAttr: StorageBufferAttribute;
   private readonly aabbSnapshotBuffer: GPUBuffer;
   private readonly aabbIndexBuffer: GPUBuffer;
-  private readonly pairCandidateIndicesAttr: StorageBufferAttribute;
   private readonly pairVisitedBitsAttr: StorageBufferAttribute;
   private readonly candidateUniformBuffer: GPUBuffer;
   private readonly candidateCounterBuffer: GPUBuffer;
@@ -109,11 +108,11 @@ export class BroadPhaseStage {
   private lastDebugLogFrame = -1;
 
   private getActiveBVH(): BvhBuildBackend {
-    return this.gpuBVHs[this.activeBvhIndex];
+    return this.gpuBVHs[this.activeBvhIndex]!;
   }
 
   private getBuildBVH(): BvhBuildBackend {
-    return this.gpuBVHs[1 - this.activeBvhIndex];
+    return this.gpuBVHs[1 - this.activeBvhIndex]!;
   }
 
   private startBuild(
@@ -203,7 +202,6 @@ export class BroadPhaseStage {
     this.buildOnce = options?.buildOnce ?? false;
     this.rebuildIntervalFrames = Math.max(1, Math.floor(options?.rebuildIntervalFrames ?? 1));
     this.waitForGpuCompletion = options?.waitForGpuCompletion ?? true;
-    this.pairCandidateIndicesAttr = pairCandidateIndices;
     this.pairVisitedBitsAttr = pairVisitedBits;
 
     this.gpuBVHs = [

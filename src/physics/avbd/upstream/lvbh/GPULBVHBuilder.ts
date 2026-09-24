@@ -217,7 +217,7 @@ export class GPULBVHBuilder {
     if (this.buildBuffers) {
       const buffers = this.buildBuffers as Record<string, GPUBuffer>;
       for (const key of Object.keys(buffers)) {
-        buffers[key].destroy();
+        buffers[key]!.destroy();
       }
       this.buildBuffers = null;
     }
@@ -413,7 +413,7 @@ export class GPULBVHBuilder {
     if (this.buildBuffers) {
       const old = this.buildBuffers as Record<string, GPUBuffer>;
       for (const key of Object.keys(old)) {
-        old[key].destroy();
+        old[key]!.destroy();
       }
       this.staticBindGroups.setupBounds = null;
       this.staticBindGroups.setupMorton = null;

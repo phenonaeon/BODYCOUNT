@@ -10,7 +10,6 @@ import {
   CONTACT_RECORD_CONSTRAINT_C0_OFFSET,
   CONTACT_RECORD_CACHE_OFFSET,
   CONTACT_RECORD_DUAL_OFFSET,
-  CONTACT_RECORD_FLOATS,
   CONTACT_RECORD_META_OFFSET,
   CONTACT_RECORD_NORMAL_PEN_OFFSET,
   CONTACT_RECORD_PENALTY_OFFSET,
@@ -443,16 +442,12 @@ export class AvbdStateStage {
   private readonly phaseDebugCountersAttr: StorageBufferAttribute;
   private readonly debugCountersAttr: StorageBufferAttribute;
   private readonly pairContactsAttr: StorageBufferAttribute;
-  private readonly jointRecordsAttr: StorageBufferAttribute;
-  private readonly springRecordsAttr: StorageBufferAttribute;
   private readonly positionsAttr: StorageBufferAttribute;
   private readonly initialPoseAttr: StorageBufferAttribute;
   private readonly quaternionsAttr: StorageBufferAttribute;
   private readonly pairActivityAttr: StorageBufferAttribute;
   private readonly bodySolveOutputPoseAttr: StorageBufferAttribute;
   private readonly maxPairContacts: number;
-  private readonly maxJoints: number;
-  private readonly maxSprings: number;
   private readonly maxActivePairContacts: number;
   private readonly pairActiveContactsOffset: number;
   private readonly contactKeySlotBitCount: number;
@@ -495,8 +490,6 @@ export class AvbdStateStage {
     pairActivityWordCount: number,
   ) {
     this.pairContactsAttr = pairContacts;
-    this.jointRecordsAttr = jointRecords;
-    this.springRecordsAttr = springRecords;
     this.positionsAttr = positions;
     this.initialPoseAttr = initialPose;
     this.quaternionsAttr = quaternions;
@@ -504,8 +497,6 @@ export class AvbdStateStage {
     this.bodySolveOutputPoseAttr = new StorageBufferAttribute(new Float32Array(maxBodies * 2 * 4), 4);
     this.bodySolveOutputPoseAttr.name = 'AVBD Body Solve Output Pose';
     this.maxPairContacts = maxPairContacts;
-    this.maxJoints = maxJoints;
-    this.maxSprings = maxSprings;
     this.maxActivePairContacts = maxActivePairContacts;
     this.pairActiveContactsOffset = pairActiveContactsOffset;
     const clampedPairManifoldSlots = Math.max(1, Math.min(8, Math.floor(pairManifoldSlots)));
@@ -3303,7 +3294,7 @@ ${inertiaSetup}
     jointCount: number,
     dt: number,
     regularizationAlpha: number,
-    captureIterationIndex = -1,
+    _captureIterationIndex = -1,
   ): void {
     const boundedDispatch = Math.min(pairDispatchCount, this.maxActivePairContacts);
 
@@ -3445,12 +3436,12 @@ ${inertiaSetup}
       quaternionsRaw,
       positionsRaw,
     ]: ArrayBuffer[]) => {
-      const activity = new Uint32Array(activityRaw);
-      const pairContacts = new Float32Array(pairContactsRaw);
-      const pairContactWords = new Uint32Array(pairContactsRaw);
-      const initialPose = new Float32Array(initialPoseRaw);
-      const quaternions = new Float32Array(quaternionsRaw);
-      const positions = new Float32Array(positionsRaw);
+      const activity = new Uint32Array(activityRaw!);
+      const pairContacts = new Float32Array(pairContactsRaw!);
+      const pairContactWords = new Uint32Array(pairContactsRaw!);
+      const initialPose = new Float32Array(initialPoseRaw!);
+      const quaternions = new Float32Array(quaternionsRaw!);
+      const positions = new Float32Array(positionsRaw!);
       const contactMetaBase = (p: number): number => contactRecordVec4FloatIndex(p, CONTACT_RECORD_META_OFFSET);
       const contactNormalPenBase = (p: number): number =>
         contactRecordVec4FloatIndex(p, CONTACT_RECORD_NORMAL_PEN_OFFSET);
@@ -3490,65 +3481,8 @@ ${inertiaSetup}
           vz + qw * tz + (qx * ty - qy * tx),
         ];
       };
-      const buildCanonicalTangentBasis = (
-        nx: number, ny: number, nz: number,
-      ): { t1: [number, number, number]; t2: [number, number, number] } => {
-        const refAxis = Math.abs(ny) > 0.999
-          ? ([1.0, 0.0, 0.0] as const)
-          : ([0.0, 1.0, 0.0] as const);
-        const [t1RawX, t1RawY, t1RawZ] = cross3(refAxis[0], refAxis[1], refAxis[2], nx, ny, nz);
-        const t1Len2 = dot3(t1RawX, t1RawY, t1RawZ, t1RawX, t1RawY, t1RawZ);
-        const t1: [number, number, number] = t1Len2 > 1e-12
-          ? [t1RawX / Math.sqrt(t1Len2), t1RawY / Math.sqrt(t1Len2), t1RawZ / Math.sqrt(t1Len2)]
-          : [0.0, 0.0, 1.0];
-        const [t2RawX, t2RawY, t2RawZ] = cross3(nx, ny, nz, t1[0], t1[1], t1[2]);
-        const t2Len2 = dot3(t2RawX, t2RawY, t2RawZ, t2RawX, t2RawY, t2RawZ);
-        const t2: [number, number, number] = t2Len2 > 1e-12
-          ? [t2RawX / Math.sqrt(t2Len2), t2RawY / Math.sqrt(t2Len2), t2RawZ / Math.sqrt(t2Len2)]
-          : [1.0, 0.0, 0.0];
-        return { t1, t2 };
-      };
-      const buildTangentBasisFromPreferredT1 = (
-        nx: number, ny: number, nz: number,
-        preferredT1X: number, preferredT1Y: number, preferredT1Z: number,
-      ): { t1: [number, number, number]; t2: [number, number, number] } => {
-        const dotPreferred = preferredT1X * nx + preferredT1Y * ny + preferredT1Z * nz;
-        const projectedX = preferredT1X - nx * dotPreferred;
-        const projectedY = preferredT1Y - ny * dotPreferred;
-        const projectedZ = preferredT1Z - nz * dotPreferred;
-        const projectedLen2 = dot3(projectedX, projectedY, projectedZ, projectedX, projectedY, projectedZ);
-        if (projectedLen2 <= 1e-12) {
-          return buildCanonicalTangentBasis(nx, ny, nz);
-        }
-        const invProjectedLen = 1.0 / Math.sqrt(projectedLen2);
-        const t1: [number, number, number] = [
-          projectedX * invProjectedLen,
-          projectedY * invProjectedLen,
-          projectedZ * invProjectedLen,
-        ];
-        const [t2RawX, t2RawY, t2RawZ] = cross3(nx, ny, nz, t1[0], t1[1], t1[2]);
-        const t2Len2 = dot3(t2RawX, t2RawY, t2RawZ, t2RawX, t2RawY, t2RawZ);
-        if (t2Len2 <= 1e-12) {
-          return buildCanonicalTangentBasis(nx, ny, nz);
-        }
-        const invT2Len = 1.0 / Math.sqrt(t2Len2);
-        return {
-          t1,
-          t2: [t2RawX * invT2Len, t2RawY * invT2Len, t2RawZ * invT2Len],
-        };
-      };
-      const buildTangentBasisFromAngle = (
-        nx: number, ny: number, nz: number,
-        theta: number,
-      ): { t1: [number, number, number]; t2: [number, number, number] } => {
-        const canonical = buildCanonicalTangentBasis(nx, ny, nz);
-        const c = Math.cos(theta);
-        const s = Math.sin(theta);
-        const preferredT1X = canonical.t1[0] * c + canonical.t2[0] * s;
-        const preferredT1Y = canonical.t1[1] * c + canonical.t2[1] * s;
-        const preferredT1Z = canonical.t1[2] * c + canonical.t2[2] * s;
-        return buildTangentBasisFromPreferredT1(nx, ny, nz, preferredT1X, preferredT1Y, preferredT1Z);
-      };
+
+
       const formatWarmstartReason = (reason: number): string => {
         switch (reason) {
           case 1: return 'ex';
@@ -3655,20 +3589,14 @@ ${inertiaSetup}
         const raStoredX = pairContacts[armABase] ?? 0.0;
         const raStoredY = pairContacts[armABase + 1] ?? 0.0;
         const raStoredZ = pairContacts[armABase + 2] ?? 0.0;
-        const tangentAngle = pairContacts[armABase + 3] ?? 0.0;
         const rbStoredX = pairContacts[armBBase] ?? 0.0;
         const rbStoredY = pairContacts[armBBase + 1] ?? 0.0;
         const rbStoredZ = pairContacts[armBBase + 2] ?? 0.0;
         const [raX, raY, raZ] = rotateVecByQuat(currQIX, currQIY, currQIZ, currQIW, raStoredX, raStoredY, raStoredZ);
         const [rbX, rbY, rbZ] = rotateVecByQuat(currQJX, currQJY, currQJZ, currQJW, rbStoredX, rbStoredY, rbStoredZ);
-        const [prevRaX, prevRaY, prevRaZ] = rotateVecByQuat(initQIX, initQIY, initQIZ, initQIW, raStoredX, raStoredY, raStoredZ);
-        const [prevRbX, prevRbY, prevRbZ] = rotateVecByQuat(initQJX, initQJY, initQJZ, initQJW, rbStoredX, rbStoredY, rbStoredZ);
 
         const [crossRaN_X, crossRaN_Y, crossRaN_Z] = cross3(raX, raY, raZ, nx, ny, nz);
         const [crossRbN_X, crossRbN_Y, crossRbN_Z] = cross3(rbX, rbY, rbZ, nx, ny, nz);
-        const tangentBasis = buildTangentBasisFromAngle(nx, ny, nz, tangentAngle);
-        const [t1X, t1Y, t1Z] = tangentBasis.t1;
-        const [t2X, t2Y, t2Z] = tangentBasis.t2;
         const dqArawX = currQIW * -initQIX + currQIX * initQIW + currQIY * -initQIZ - currQIZ * -initQIY;
         const dqArawY = currQIW * -initQIY - currQIX * -initQIZ + currQIY * initQIW + currQIZ * -initQIX;
         const dqArawZ = currQIW * -initQIZ + currQIX * -initQIY - currQIY * -initQIX + currQIZ * initQIW;
@@ -3692,7 +3620,6 @@ ${inertiaSetup}
 
         const constraintC0Base = contactConstraintC0Base(p);
         const c0 = pairContacts[constraintC0Base] ?? 0.0;
-        const anchorGap = c0 - normalContactMargin;
         const cRegN = (1.0 - regularizationAlpha) * c0
           + dot3(-nx, -ny, -nz, dPosIX, dPosIY, dPosIZ)
           + dot3(-crossRaN_X, -crossRaN_Y, -crossRaN_Z, dThetaAX, dThetaAY, dThetaAZ)

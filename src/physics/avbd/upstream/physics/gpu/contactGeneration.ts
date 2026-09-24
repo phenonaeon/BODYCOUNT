@@ -6,7 +6,6 @@ import { assertStorageBufferBudget } from './bindingBudget';
 import {
   CONTACT_RECORD_META_OFFSET,
   CONTACT_RECORD_VEC4S,
-  contactRecordBaseFloatIndex,
   contactRecordHelpers,
   contactRecordVec4FloatIndex,
 } from './contactRecord';
@@ -87,7 +86,6 @@ export class ContactGenerationStage {
   private readonly debugCountersAttr: StorageBufferAttribute;
   private readonly pairContactsAttr: StorageBufferAttribute;
   private readonly maxPairContacts: number;
-  private readonly pairManifoldSlots: number;
   private floorDebugBody = 0xffffffff;
   private debugEnabled = false;
   private debugReadbackInFlight = false;
@@ -115,7 +113,6 @@ export class ContactGenerationStage {
   ) {
     this.pairContactsAttr = pairContacts;
     this.maxPairContacts = maxPairContacts;
-    this.pairManifoldSlots = pairManifoldSlots;
     const maxPairBodyContacts = maxBodies * maxPairContactsPerBody;
     const maxPairDispatchPairs = Math.floor(maxPairContacts / pairManifoldSlots);
     this.pairDispatchIndirectAttr = new IndirectStorageBufferAttribute(new Uint32Array([0, 1, 1]), 1);

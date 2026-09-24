@@ -24,7 +24,6 @@ import {
   CONTACT_RECORD_NORMAL_PEN_OFFSET,
   CONTACT_RECORD_PENALTY_OFFSET,
   CONTACT_RECORD_SHADOW_OFFSET,
-  CONTACT_RECORD_VEC4S,
   contactRecordVec4FloatIndex,
 } from './gpu/contactRecord';
 import {
@@ -62,7 +61,7 @@ import {
   decodeShapeTypeWord,
   packShapeMetaWord,
 } from './gpu/shapeEncoding';
-import { AVBD_COLLISION_MARGIN, AVBD_FRICTION_DYNAMIC, AVBD_FRICTION_STATIC } from './avbdParams';
+import { AVBD_FRICTION_STATIC } from './avbdParams';
 
 const CANDIDATE_LIST_HEADER_WORDS = 1;
 const AVBD_K_START = 1.0;
@@ -79,15 +78,6 @@ function pairIndexForBodies(i: number, j: number): number {
     return -1;
   }
   return Math.floor((b * (b - 1)) / 2 + a);
-}
-
-function pairReferenceSequence(i: number, j: number, bodyCount: number): number {
-  const a = Math.min(i, j);
-  const b = Math.max(i, j);
-  if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b <= a || b >= bodyCount) {
-    return 0;
-  }
-  return Math.floor((a * (2 * bodyCount - a - 1)) / 2 + (b - a - 1));
 }
 
 function normalizeQuat(q: [number, number, number, number]): [number, number, number, number] {
@@ -120,66 +110,6 @@ function rotateVector(
   return [rotated[0], rotated[1], rotated[2]];
 }
 
-type DecodedAvbdContactState = {
-  dualX: number;
-  dualY: number;
-  dualZ: number;
-  dualW: number;
-  dualN: number;
-  lambdaN: number;
-  penaltyN: number;
-  penaltyT1: number;
-  penaltyT2: number;
-  frictionScale: number;
-  shadowLambdaN: number;
-  shadowT1: number;
-  shadowT2: number;
-  shadowFrictionScale: number;
-};
-
-function decodeAvbdContactState(
-  pairContacts: Float32Array,
-  p: number,
-  kStart = AVBD_K_START,
-): DecodedAvbdContactState {
-  const dualBase = contactRecordVec4FloatIndex(p, CONTACT_RECORD_DUAL_OFFSET);
-  const penaltyBase = contactRecordVec4FloatIndex(p, CONTACT_RECORD_PENALTY_OFFSET);
-  const shadowBase = contactRecordVec4FloatIndex(p, CONTACT_RECORD_SHADOW_OFFSET);
-  const dualX = pairContacts[dualBase] ?? 0.0;
-  const dualY = pairContacts[dualBase + 1] ?? 0.0;
-  const dualZ = pairContacts[dualBase + 2] ?? 0.0;
-  const dualW = pairContacts[dualBase + 3] ?? 0.0;
-  const penaltyX = pairContacts[penaltyBase] ?? 0.0;
-  const penaltyY = pairContacts[penaltyBase + 1] ?? 0.0;
-  const penaltyZ = pairContacts[penaltyBase + 2] ?? 0.0;
-  const penaltyW = pairContacts[penaltyBase + 3] ?? 0.0;
-  const shadowLambdaN = Math.max(pairContacts[shadowBase] ?? 0.0, 0.0);
-  const shadowT1 = pairContacts[shadowBase + 1] ?? 0.0;
-  const shadowT2 = pairContacts[shadowBase + 2] ?? 0.0;
-  const shadowFrictionScale = Math.max(pairContacts[shadowBase + 3] ?? 0.0, 0.0);
-  const penaltyFrictionScale = Math.max(penaltyW, 0.0);
-  const frictionScale = Math.max(
-    penaltyFrictionScale > 0.0 ? penaltyFrictionScale : shadowFrictionScale,
-    0.0,
-  );
-  const dualN = Math.min(dualX, 0.0);
-  return {
-    dualX,
-    dualY,
-    dualZ,
-    dualW,
-    dualN,
-    lambdaN: Math.max(-dualN, 0.0),
-    penaltyN: Math.max(penaltyX, kStart),
-    penaltyT1: Math.max(penaltyY, kStart),
-    penaltyT2: Math.max(penaltyZ, kStart),
-    frictionScale,
-    shadowLambdaN,
-    shadowT1,
-    shadowT2,
-    shadowFrictionScale,
-  };
-}
 
 type DecodedPairContactViews = {
   meta: Float32Array;
@@ -247,14 +177,6 @@ function decodePairContactViews(pairContactsRaw: ArrayBuffer, maxPairContacts: n
     pairContactWords,
   };
 }
-
-type AvbdPrimalSolveTuning = {
-  relaxation?: number;
-  frictionRelaxation?: number;
-  inertialDiagWeight?: number;
-  maxLinearCorrection?: number;
-  maxAngularCorrection?: number;
-};
 
 export type DebugContactPoint = {
   x: number;
@@ -829,9 +751,9 @@ export class PhysicsEngine {
     const bodyASize = desc.bodyA === null ? [0.0, 0.0, 0.0] : this.getBodySize(desc.bodyA);
     const bodyBSize = this.getBodySize(bodyB);
     const torqueArm = (
-      (bodyASize[0] + bodyBSize[0]) * (bodyASize[0] + bodyBSize[0]) +
-      (bodyASize[1] + bodyBSize[1]) * (bodyASize[1] + bodyBSize[1]) +
-      (bodyASize[2] + bodyBSize[2]) * (bodyASize[2] + bodyBSize[2])
+      (bodyASize[0]! + bodyBSize[0]) * (bodyASize[0]! + bodyBSize[0]) +
+      (bodyASize[1]! + bodyBSize[1]) * (bodyASize[1]! + bodyBSize[1]) +
+      (bodyASize[2]! + bodyBSize[2]) * (bodyASize[2]! + bodyBSize[2])
     );
 
     const qA = desc.bodyA === null ? [0, 0, 0, 1] as [number, number, number, number] : this.getBodyQuaternion(desc.bodyA);
@@ -1377,7 +1299,7 @@ export class PhysicsEngine {
     renderer: any,
     pairCount: number,
     pairGenerationDispatchCount: number,
-    pairManifoldDispatchCount: number,
+    _pairManifoldDispatchCount: number,
     pairWarmStartDispatchCount: number,
     candidatePairsEnabled: boolean,
   ): void {
@@ -1540,48 +1462,48 @@ export class PhysicsEngine {
       const poseBase = i * 8;
       const inertialBase = i * INERTIAL_POSE_FLOATS_PER_BODY;
 
-      this.positionsData[bodyBase + 0] = this.initialPoseData[poseBase + 0];
-      this.positionsData[bodyBase + 1] = this.initialPoseData[poseBase + 1];
-      this.positionsData[bodyBase + 2] = this.initialPoseData[poseBase + 2];
-      this.positionsData[bodyBase + 3] = this.initialPoseData[poseBase + 3];
+      this.positionsData[bodyBase + 0] = this.initialPoseData[poseBase + 0]!;
+      this.positionsData[bodyBase + 1] = this.initialPoseData[poseBase + 1]!;
+      this.positionsData[bodyBase + 2] = this.initialPoseData[poseBase + 2]!;
+      this.positionsData[bodyBase + 3] = this.initialPoseData[poseBase + 3]!;
 
-      this.inertialPoseData[inertialBase + 0] = this.initialPoseData[poseBase + 0];
-      this.inertialPoseData[inertialBase + 1] = this.initialPoseData[poseBase + 1];
-      this.inertialPoseData[inertialBase + 2] = this.initialPoseData[poseBase + 2];
-      this.inertialPoseData[inertialBase + 3] = this.initialPoseData[poseBase + 3];
+      this.inertialPoseData[inertialBase + 0] = this.initialPoseData[poseBase + 0]!;
+      this.inertialPoseData[inertialBase + 1] = this.initialPoseData[poseBase + 1]!;
+      this.inertialPoseData[inertialBase + 2] = this.initialPoseData[poseBase + 2]!;
+      this.inertialPoseData[inertialBase + 3] = this.initialPoseData[poseBase + 3]!;
 
-      this.quaternionsData[bodyBase + 0] = this.initialPoseData[poseBase + 4];
-      this.quaternionsData[bodyBase + 1] = this.initialPoseData[poseBase + 5];
-      this.quaternionsData[bodyBase + 2] = this.initialPoseData[poseBase + 6];
-      this.quaternionsData[bodyBase + 3] = this.initialPoseData[poseBase + 7];
+      this.quaternionsData[bodyBase + 0] = this.initialPoseData[poseBase + 4]!;
+      this.quaternionsData[bodyBase + 1] = this.initialPoseData[poseBase + 5]!;
+      this.quaternionsData[bodyBase + 2] = this.initialPoseData[poseBase + 6]!;
+      this.quaternionsData[bodyBase + 3] = this.initialPoseData[poseBase + 7]!;
 
-      this.inertialPoseData[inertialBase + 4] = this.initialPoseData[poseBase + 4];
-      this.inertialPoseData[inertialBase + 5] = this.initialPoseData[poseBase + 5];
-      this.inertialPoseData[inertialBase + 6] = this.initialPoseData[poseBase + 6];
-      this.inertialPoseData[inertialBase + 7] = this.initialPoseData[poseBase + 7];
-      this.inertialPoseData[inertialBase + 8] = this.initialPoseData[poseBase + 0];
-      this.inertialPoseData[inertialBase + 9] = this.initialPoseData[poseBase + 1];
-      this.inertialPoseData[inertialBase + 10] = this.initialPoseData[poseBase + 2];
-      this.inertialPoseData[inertialBase + 11] = this.initialPoseData[poseBase + 3];
-      this.inertialPoseData[inertialBase + 12] = this.initialPoseData[poseBase + 4];
-      this.inertialPoseData[inertialBase + 13] = this.initialPoseData[poseBase + 5];
-      this.inertialPoseData[inertialBase + 14] = this.initialPoseData[poseBase + 6];
-      this.inertialPoseData[inertialBase + 15] = this.initialPoseData[poseBase + 7];
+      this.inertialPoseData[inertialBase + 4] = this.initialPoseData[poseBase + 4]!;
+      this.inertialPoseData[inertialBase + 5] = this.initialPoseData[poseBase + 5]!;
+      this.inertialPoseData[inertialBase + 6] = this.initialPoseData[poseBase + 6]!;
+      this.inertialPoseData[inertialBase + 7] = this.initialPoseData[poseBase + 7]!;
+      this.inertialPoseData[inertialBase + 8] = this.initialPoseData[poseBase + 0]!;
+      this.inertialPoseData[inertialBase + 9] = this.initialPoseData[poseBase + 1]!;
+      this.inertialPoseData[inertialBase + 10] = this.initialPoseData[poseBase + 2]!;
+      this.inertialPoseData[inertialBase + 11] = this.initialPoseData[poseBase + 3]!;
+      this.inertialPoseData[inertialBase + 12] = this.initialPoseData[poseBase + 4]!;
+      this.inertialPoseData[inertialBase + 13] = this.initialPoseData[poseBase + 5]!;
+      this.inertialPoseData[inertialBase + 14] = this.initialPoseData[poseBase + 6]!;
+      this.inertialPoseData[inertialBase + 15] = this.initialPoseData[poseBase + 7]!;
 
-      this.velocitiesData[bodyBase + 0] = this.initialLinearVelData[bodyBase + 0];
-      this.velocitiesData[bodyBase + 1] = this.initialLinearVelData[bodyBase + 1];
-      this.velocitiesData[bodyBase + 2] = this.initialLinearVelData[bodyBase + 2];
-      this.velocitiesData[bodyBase + 3] = this.initialLinearVelData[bodyBase + 3];
+      this.velocitiesData[bodyBase + 0] = this.initialLinearVelData[bodyBase + 0]!;
+      this.velocitiesData[bodyBase + 1] = this.initialLinearVelData[bodyBase + 1]!;
+      this.velocitiesData[bodyBase + 2] = this.initialLinearVelData[bodyBase + 2]!;
+      this.velocitiesData[bodyBase + 3] = this.initialLinearVelData[bodyBase + 3]!;
 
-      this.prevLinearVelData[bodyBase + 0] = this.initialLinearVelData[bodyBase + 0];
-      this.prevLinearVelData[bodyBase + 1] = this.initialLinearVelData[bodyBase + 1];
-      this.prevLinearVelData[bodyBase + 2] = this.initialLinearVelData[bodyBase + 2];
-      this.prevLinearVelData[bodyBase + 3] = this.initialLinearVelData[bodyBase + 3];
+      this.prevLinearVelData[bodyBase + 0] = this.initialLinearVelData[bodyBase + 0]!;
+      this.prevLinearVelData[bodyBase + 1] = this.initialLinearVelData[bodyBase + 1]!;
+      this.prevLinearVelData[bodyBase + 2] = this.initialLinearVelData[bodyBase + 2]!;
+      this.prevLinearVelData[bodyBase + 3] = this.initialLinearVelData[bodyBase + 3]!;
 
-      this.angularVelData[bodyBase + 0] = this.initialAngularVelData[bodyBase + 0];
-      this.angularVelData[bodyBase + 1] = this.initialAngularVelData[bodyBase + 1];
-      this.angularVelData[bodyBase + 2] = this.initialAngularVelData[bodyBase + 2];
-      this.angularVelData[bodyBase + 3] = this.initialAngularVelData[bodyBase + 3];
+      this.angularVelData[bodyBase + 0] = this.initialAngularVelData[bodyBase + 0]!;
+      this.angularVelData[bodyBase + 1] = this.initialAngularVelData[bodyBase + 1]!;
+      this.angularVelData[bodyBase + 2] = this.initialAngularVelData[bodyBase + 2]!;
+      this.angularVelData[bodyBase + 3] = this.initialAngularVelData[bodyBase + 3]!;
     }
 
     // Clear warmstart/contact caches so a reset starts from a clean constraint state.
@@ -1859,9 +1781,9 @@ export class PhysicsEngine {
     if (values.length < 8) return null;
 
     return {
-      position: [values[0], values[1], values[2]],
-      velocity: [values[4], values[5], values[6]],
-      grounded: values[3] > 0.5,
+      position: [values[0]!, values[1]!, values[2]!],
+      velocity: [values[4]!, values[5]!, values[6]!],
+      grounded: values[3]! > 0.5,
     };
   }
 
@@ -2207,10 +2129,10 @@ export class PhysicsEngine {
       renderer.getArrayBufferAsync(this.positionsAttr),
       renderer.getArrayBufferAsync(this.shapesAttr),
     ]).then(([activityRaw, pairContactsRaw, positionsRaw, shapesRaw]: ArrayBuffer[]) => {
-      const activity = new Uint32Array(activityRaw);
-      const { meta } = decodePairContactViews(pairContactsRaw, this.maxPairContacts);
-      const positions = new Float32Array(positionsRaw);
-      const shapes = new Float32Array(shapesRaw);
+      const activity = new Uint32Array(activityRaw!);
+      const { meta } = decodePairContactViews(pairContactsRaw!, this.maxPairContacts);
+      const positions = new Float32Array(positionsRaw!);
+      const shapes = new Float32Array(shapesRaw!);
 
       if (this.prevSupportBodyCount !== this.bodyCount) {
         this.prevSupportBodyCount = this.bodyCount;

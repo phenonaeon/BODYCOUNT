@@ -15,9 +15,9 @@ export interface SpringDesc {
   bodyB: number;
   anchorA: [number, number, number];
   anchorB: [number, number, number];
-  stiffness?: number;
-  restLength?: number;
-  disableCollision?: boolean;
+  stiffness?: number | undefined;
+  restLength?: number | undefined;
+  disableCollision?: boolean | undefined;
 }
 
 export interface PhysicsConfig {
@@ -46,9 +46,9 @@ export interface PhysicsConfig {
 
 type CommonRigidBodyDesc = {
   position: [number, number, number];
-  quaternion?: [number, number, number, number];
-  linearVelocity?: [number, number, number];
-  angularVelocity?: [number, number, number];
+  quaternion?: [number, number, number, number] | undefined;
+  linearVelocity?: [number, number, number] | undefined;
+  angularVelocity?: [number, number, number] | undefined;
   lockRotation?: boolean;
   mass: number; // 0 = static
   friction?: number; // default 1.0; pair friction mixes as sqrt(fA * fB)
