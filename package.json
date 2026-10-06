@@ -12,7 +12,8 @@
     "lint": "eslint . --ext .ts",
     "format": "prettier --write \"src/**/*.{ts,html,css}\"",
     "validate-data": "node tools/data/validate.mjs",
-    "gate:build": "vite build src/dev/gate --outDir ../../../.gate-dist --emptyOutDir"
+    "gate:build": "vite build src/dev/gate --outDir ../../../.gate-dist --emptyOutDir",
+    "earth:build": "node tools/earth/build-vectors.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.20.0",
@@ -26,7 +27,9 @@
     "@webgpu/types": "^0.1.74",
     "eslint": "^10.2.1",
     "prettier": "^3.8.3",
+    "topojson-client": "^3.1.0",
     "typescript": "^6.0.3",
-    "vite": "^8.0.10"
+    "vite": "^8.0.10",
+    "world-atlas": "^2.0.2"
   }
 }

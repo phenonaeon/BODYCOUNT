@@ -1,0 +1,41 @@
+{
+  "source": "Natural Earth via world-atlas@2.0.2 (public domain data, ISC packaging)",
+  "format": "BCVL v1 polylines (lon/lat deg); 1-bit equirectangular mask, MSB first, row 0 = north",
+  "tiers": {
+    "110m": {
+      "coastline": {
+        "file": "coastline-110m.bin",
+        "polylines": 125,
+        "points": 5122,
+        "bytes": 41496
+      },
+      "borders": {
+        "file": "borders-110m.bin",
+        "polylines": 159,
+        "points": 2807,
+        "bytes": 23112
+      }
+    },
+    "50m": {
+      "coastline": {
+        "file": "coastline-50m.bin",
+        "polylines": 1419,
+        "points": 60627,
+        "bytes": 490712
+      },
+      "borders": {
+        "file": "borders-50m.bin",
+        "polylines": 187,
+        "points": 19439,
+        "bytes": 156280
+      }
+    }
+  },
+  "landMask": {
+    "file": "land-mask-2048x1024.bin",
+    "width": 2048,
+    "height": 1024,
+    "source": "land-50m",
+    "landFraction": 0.2884
+  }
+}
