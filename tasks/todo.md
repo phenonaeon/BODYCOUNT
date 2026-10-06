@@ -51,9 +51,19 @@
 ### M1 — Thin thread (gray-box, end to end)
 
 **M1.0 Foundations.** Do this first; everything else builds on it.
-- [ ] Vendor webphysics `96b043c` solver core (`src/physics/`, `src/lvbh/`, `gpuLimits.ts`) into `src/physics/avbd/upstream/`. Prove it compiles and runs on **three r186**: it was written against r183, and the r185/r186 renames and `TextureSource` changes may bite. Check under `forceWebGL: true` as well; expected to fail, and we record how.
-- [ ] Wrapper `src/physics/avbd/solver.ts`: `createSolver / addBody / addJoint / step / getRenderBuffers`. D-014 conditions are the defaults: substeps 4, pair budget 64, contact budget 96. `preventPenetratingNormalDropout` stays off.
-- [ ] Port the gate into `tools/perf/gate/` against our wrapper. It becomes the regression harness for every physics change. **Then delete `tools/vendor/`.**
+- [x] **Vendor.** Copied the webphysics `96b043c` solver core into `src/physics/avbd/upstream/` (MIT `LICENSE.md` kept):
+  - `ecf2487` is the verbatim copy.
+  - `e047e67` conforms it to our strict TS: 158 errors → 0. Fixes were WebGPU type declarations, 59 runtime-inert `!` assertions placed by an AST codemod, and dead-code removal.
+  - It compiles on **three r186** without any API fixes; none of the r185/r186 renames appear in the solver core.
+- [x] **WebGL2 fallback verdict: impossible by construction, not merely failing.** The broad phase (LBVH builder + OneSweep radix sort) drives the raw `GPUDevice`: 36 `createBuffer`, 20 compute pipelines, 15 raw WGSL modules. Under `forceWebGL` no device exists. The fallback stays Jolt-on-CPU (D-017 §4).
+- [x] **Wrapper** `src/physics/avbd/solver.ts`:
+  - `PileSolver` and `requestSolverDevice` are the only door into `upstream/`; the boundary is enforced (`grep` clean) and documented in ARCHITECTURE.
+  - D-014 defaults are baked in.
+  - The device now also requests `subgroups`. Without it the LBVH radix sort silently fell back to a slower path, a regression my first port introduced.
+- [x] **Gate harness ported** to `src/dev/gate/` instead of `tools/perf/`, so it gets the strict typecheck and lint as well. It serves at `/src/dev/gate/index.html`, with `?auto=1` for unattended runs. Two June harness flaws fixed:
+  - The compression wave spawned ~50 m up.
+  - The rain → settling transition waited for max speed < 3 m/s. The no-sleep jitter tail never allows that, so the autorun stalled and poke/compression never ran.
+- [ ] Full-protocol regression run on the vendored build; must match D-014 numbers. Then **delete `tools/vendor/`**.
 
 **M1.1 Island sleep — the settle layer (D-017).** This is the remaining physics risk.
 - [ ] Revive upstream's GPU sleep stage (`git show 6cb1402`) against our vendored copy.

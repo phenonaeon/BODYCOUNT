@@ -28,7 +28,9 @@ const SETTLE_FRACTION_PASS = 0.9;
 const SETTLE_MAX_SPEED_PASS = 1.0;
 const MIN_PILE_HEIGHT_PASS = 1.0; // a sheet of bodies is not a pile
 const EXPLOSION_SPEED = 15.0; // any body this fast after a poke = explosion
-const SETTLE_WAIT_S = 5.0;
+const SETTLE_MIN_S = 10.0; // earliest verdict after the rain lands
+const PLATEAU_WINDOW_S = 5.0; // settled fraction must hold this long...
+const PLATEAU_TOLERANCE = 0.02; // ...within this band before a verdict
 const POKE_WINDOW_S = 3.0;
 const SETTLE_TIMEOUT_S = 90;
 const COMPRESS_TIMEOUT_S = 150;
@@ -171,10 +173,15 @@ async function main(): Promise<void> {
   };
   for (let i = 0; i < GATE_RAGDOLLS; i++) spawnRagdoll(i, SPAWN_BASE_Y);
 
-  let phase: GatePhase = 'raining';
-  const verdicts: Verdicts = { settle: 'pending', poke: 'not run', compression: 'not run' };
   let simTime = 0;
+  let phase: GatePhase = 'raining';
+  const setPhase = (next: GatePhase, why: string): void => {
+    console.info(`[GATE phase] t=${simTime.toFixed(2)} ${phase} -> ${next} (${why})`);
+    phase = next;
+  };
+  const verdicts: Verdicts = { settle: 'pending', poke: 'not run', compression: 'not run' };
   let settleTimerStart: number | null = null;
+  const settledHistory: [number, number][] = [];
   let pokeTime = 0;
   let pokeWindowMaxSpeed = 0;
   let compressionBaselineMeanY: number | null = null;
@@ -262,7 +269,7 @@ async function main(): Promise<void> {
       .sort((a, b) => a.position[1] - b.position[1])[0];
     if (!target) return;
     solver.setBodyState(target.body, target.position, [5.0, 2.0, 0.0], [3.0, 0.0, 0.0]);
-    phase = 'poked';
+    setPhase('poked', `shoved body ${target.body}`);
     pokeTime = simTime;
     pokeWindowMaxSpeed = 0;
     verdicts.poke = 'pending';
@@ -274,8 +281,9 @@ async function main(): Promise<void> {
     compressionBaselineMeanY = metrics?.bottomMeanY ?? null;
     const baseY = (metrics?.pileHeight ?? 4) + 4.0;
     for (let i = 0; i < COMPRESSION_RAGDOLLS; i++) spawnRagdoll(GATE_RAGDOLLS + i, baseY, i);
-    phase = 'compressing';
+    setPhase('compressing', 'wave dropped');
     settleTimerStart = null;
+    settledHistory.length = 0;
     verdicts.compression = 'pending';
     console.info(`[GATE compression] dropped ${COMPRESSION_RAGDOLLS} ragdolls from y~${baseY.toFixed(1)}`);
   };
@@ -283,17 +291,23 @@ async function main(): Promise<void> {
   const updatePhase = (): void => {
     const m = metrics;
     if (!m) return;
-    if (phase === 'raining' && m.maxSpeed < 3.0 && m.pileHeight < SPAWN_BASE_Y + 2) {
-      phase = 'settling';
+    // Rain is over once nothing remains above the spawn floor; the settle verdict judges speed.
+    if (phase === 'raining' && m.pileHeight < SPAWN_BASE_Y + 2) {
+      setPhase('settling', `pile top ${m.pileHeight.toFixed(2)} m`);
       settleTimerStart = simTime;
     }
     if (phase === 'settling' || phase === 'compressing') {
-      if (m.settledFraction < 0.5 || settleTimerStart === null) {
+      settledHistory.push([simTime, m.settledFraction]);
+      const windowStart = simTime - PLATEAU_WINDOW_S;
+      while ((settledHistory[0]?.[0] ?? simTime) < windowStart) settledHistory.shift();
+      const fractions = settledHistory.map(([, f]) => f);
+      const plateaued = settledHistory.length > 1 && Math.max(...fractions) - Math.min(...fractions) <= PLATEAU_TOLERANCE;
+      if (settleTimerStart === null) {
         settleTimerStart = simTime;
-      } else if (simTime - settleTimerStart >= SETTLE_WAIT_S) {
+      } else if (simTime - settleTimerStart >= SETTLE_MIN_S && plateaued) {
         if (phase === 'settling') {
           verdicts.settle = evaluateSettle(m, 'settle');
-          phase = 'settled';
+          setPhase('settled', 'settle verdict recorded');
         } else {
           let note = 'bottom cohort unavailable';
           if (compressionBaselineMeanY !== null && m.bottomMeanY !== null) {
@@ -301,7 +315,7 @@ async function main(): Promise<void> {
           }
           verdicts.compression = `${evaluateSettle(m, 'compression')} | ${note}`;
           console.info(`[GATE compression] ${note}`);
-          phase = 'compression-evaluated';
+          setPhase('compression-evaluated', 'compression verdict recorded');
         }
       }
     }
@@ -309,7 +323,7 @@ async function main(): Promise<void> {
       const pass = pokeWindowMaxSpeed < EXPLOSION_SPEED && m.settledFraction >= 0.8;
       verdicts.poke = `${pass ? 'PASS' : 'FAIL'} (windowMax ${pokeWindowMaxSpeed.toFixed(2)} m/s, resettled ${(m.settledFraction * 100).toFixed(1)}%)`;
       console.info(`[GATE poke] ${verdicts.poke}`);
-      phase = 'poke-evaluated';
+      setPhase('poke-evaluated', 'poke window closed');
     }
   };
 
