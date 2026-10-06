@@ -30,6 +30,13 @@ export const PILE_DEFAULTS = {
   avbdPenaltyDecayGamma: 0.99,
   avbdPenaltyFloor: 1.0,
   deltaTime: 1 / 60,
+  // Island sleep (D-017, gpu/sleep.ts): displacement-judged, ripple wake.
+  sleep: true,
+  sleepRadius: 0.02,
+  sleepAngle: 0.05,
+  sleepTime: 0.5,
+  sleepWakeSpeed: 0.6,
+  sleepWakeHops: 3,
 } as const;
 
 export interface SolverOptions {
@@ -40,6 +47,7 @@ export interface SolverOptions {
   maxPairsPerBodyBroadphase?: number;
   maxContactsPerBodySolver?: number;
   friction?: number;
+  sleep?: boolean;
 }
 
 export interface SolverTuning {
@@ -47,6 +55,7 @@ export interface SolverTuning {
   solverIterations?: number;
   pairSweeps?: number;
   friction?: number;
+  sleep?: boolean;
 }
 
 /**
@@ -79,6 +88,7 @@ export async function requestSolverDevice(): Promise<GPUDevice> {
 export class PileSolver {
   /** Escape hatch for dev harnesses and upstream scene helpers. App code must not use it. */
   readonly engine: PhysicsEngine;
+  private sleeping: boolean;
 
   constructor(device: GPUDevice, options: SolverOptions) {
     const friction = options.friction ?? AVBD_FRICTION_STATIC;
@@ -102,7 +112,14 @@ export class PileSolver {
       bvhBuildOnce: false,
       bvhRebuildIntervalFrames: 1,
       bvhWaitForGpuCompletion: false,
+      enableSleep: options.sleep ?? PILE_DEFAULTS.sleep,
+      sleepRadius: PILE_DEFAULTS.sleepRadius,
+      sleepAngle: PILE_DEFAULTS.sleepAngle,
+      sleepTime: PILE_DEFAULTS.sleepTime,
+      sleepWakeSpeed: PILE_DEFAULTS.sleepWakeSpeed,
+      sleepWakeHops: PILE_DEFAULTS.sleepWakeHops,
     });
+    this.sleeping = options.sleep ?? PILE_DEFAULTS.sleep;
     this.engine.setAvbdPenaltyFloor(PILE_DEFAULTS.avbdPenaltyFloor);
     // D-014 hazard: enabling this destabilises settled piles.
     this.engine.setAvbdPreventPenetratingNormalDropout(false);
@@ -157,7 +174,16 @@ export class PileSolver {
     return this.engine.readRigidBodyStatesAsync(renderer);
   }
 
+  /** Per-body asleep flags (1 = asleep) from a GPU readback. Instrumentation only. */
+  readSleepFlags(renderer: WebGPURenderer): Promise<Uint8Array | null> {
+    return this.engine.readSleepFlagsAsync(renderer);
+  }
+
   tune(t: SolverTuning): Required<SolverTuning> {
+    if (t.sleep !== undefined) {
+      this.sleeping = t.sleep;
+      this.engine.setSleepEnabled(t.sleep);
+    }
     if (t.substeps !== undefined) this.engine.setSubsteps(t.substeps);
     if (t.solverIterations !== undefined) this.engine.setSolverIterations(t.solverIterations);
     if (t.pairSweeps !== undefined) this.engine.setAvbdPairSweeps(t.pairSweeps);
@@ -167,6 +193,7 @@ export class PileSolver {
       solverIterations: this.engine.getSolverIterations(),
       pairSweeps: this.engine.getAvbdPairSweeps(),
       friction: this.engine.getAvbdFriction(),
+      sleep: this.sleeping,
     };
   }
 }

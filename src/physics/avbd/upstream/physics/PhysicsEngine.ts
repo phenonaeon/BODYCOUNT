@@ -8,6 +8,7 @@ import type {
   SpringDesc,
 } from './types';
 import { IntegrationStage } from './gpu/integration';
+import { SleepStage, SLEEP_VEC4S_PER_BODY, SLEEP_STATE_OFFSET, type SleepParams } from './gpu/sleep';
 import { ContactGenerationStage } from './gpu/contactGeneration';
 import { AvbdStateStage } from './gpu/avbdState';
 import { BroadPhaseStage } from './gpu/broadPhase';
@@ -283,6 +284,7 @@ export class PhysicsEngine {
   private shapesWordData: Uint32Array;
   private quaternionsData: Float32Array;    // (qx, qy, qz, qw)
   private angularVelData: Float32Array;     // (wx, wy, wz, 0)
+  private sleepData: Float32Array;          // see gpu/sleep.ts layout
   private inverseInertiaData: Float32Array; // (Ixx⁻¹, Iyy⁻¹, Izz⁻¹, 0)
   private derivedInvInertiaData: Float32Array; // 3x vec4 per body: symmetric world inv inertia + local diagonal inv inertia + inverse mass
 
@@ -316,6 +318,7 @@ export class PhysicsEngine {
   private shapesAttr!: StorageBufferAttribute;
   private quaternionsAttr!: StorageBufferAttribute;
   private angularVelAttr!: StorageBufferAttribute;
+  private sleepAttr!: StorageBufferAttribute;
   private inverseInertiaAttr!: StorageBufferAttribute;
   private derivedInvInertiaAttr!: StorageBufferAttribute;
 
@@ -339,6 +342,9 @@ export class PhysicsEngine {
   private derivedInertia!: DerivedInertiaStage;
   private contactGeneration!: ContactGenerationStage;
   private avbdState!: AvbdStateStage;
+  private sleep!: SleepStage;
+  private sleepEnabled: boolean;
+  private readonly sleepParams: SleepParams;
   private playerControl?: PlayerControlStage;
   private pairDispatchTruncationWarned = false;
   private waitingForInitialCandidatePairs = true;
@@ -390,6 +396,14 @@ export class PhysicsEngine {
     this.avbdFrictionStatic = Math.max(0.0, config.avbdFriction ?? AVBD_FRICTION_STATIC);
     this.avbdDualUpdateBeta = Math.max(0.0, config.avbdDualUpdateBeta ?? 10000.0);
     this.avbdRegularizationAlpha = Math.max(0.0, Math.min(1.0, config.avbdRegularizationAlpha ?? AVBD_REGULARIZATION_ALPHA));
+    this.sleepEnabled = config.enableSleep ?? false;
+    this.sleepParams = {
+      sleepRadius: config.sleepRadius ?? 0.02,
+      sleepAngle: config.sleepAngle ?? 0.05,
+      sleepTime: config.sleepTime ?? 0.5,
+      wakeSpeed: config.sleepWakeSpeed ?? 0.6,
+      wakeHops: config.sleepWakeHops ?? 3,
+    };
     this.avbdPenaltyDecayGamma = Math.max(0.0, Math.min(1.0, config.avbdPenaltyDecayGamma ?? 0.99));
     this.avbdBodySolveMode = config.avbdBodySolveMode ?? 'colored';
 
@@ -432,6 +446,7 @@ export class PhysicsEngine {
     this.shapesWordData = new Uint32Array(this.shapesData.buffer);
     this.quaternionsData = new Float32Array(n * 4);
     this.angularVelData = new Float32Array(n * 4);
+    this.sleepData = new Float32Array(n * SLEEP_VEC4S_PER_BODY * 4);
     this.inverseInertiaData = new Float32Array(n * 4);
     this.derivedInvInertiaData = new Float32Array(n * 12);
 
@@ -588,6 +603,8 @@ export class PhysicsEngine {
       }
     }
 
+    this.resetSleepEntry(i);
+
     // Support runtime spawning after GPU init.
     if (this.initialized) {
       const vec4Start = i * 4;
@@ -730,6 +747,7 @@ export class PhysicsEngine {
         this.angularVelAttr.needsUpdate = true;
       }
     }
+    this.resetSleepEntry(body);
   }
 
   private appendJoint(desc: JointDesc): number {
@@ -1012,6 +1030,8 @@ export class PhysicsEngine {
     this.shapesAttr = new StorageBufferAttribute(this.shapesData, 4);
     this.quaternionsAttr = new StorageBufferAttribute(this.quaternionsData, 4);
     this.angularVelAttr = new StorageBufferAttribute(this.angularVelData, 4);
+    this.sleepAttr = new StorageBufferAttribute(this.sleepData, 4);
+    this.sleepAttr.name = 'BODYCOUNT Sleep State';
     this.inverseInertiaAttr = new StorageBufferAttribute(this.inverseInertiaData, 4);
     this.derivedInvInertiaAttr = new StorageBufferAttribute(this.derivedInvInertiaData, 4);
 
@@ -1037,6 +1057,7 @@ export class PhysicsEngine {
       this.prevLinearVelAttr,
       this.quaternionsAttr,
       this.angularVelAttr,
+      this.sleepAttr,
       this.config.gravity,
       n,
     );
@@ -1112,6 +1133,7 @@ export class PhysicsEngine {
       this.pairBodyContactIndicesAttr,
       this.pairColorBodyClaimsAttr,
       this.pairActivityAttr,
+      this.sleepAttr,
       n,
       this.maxPairContacts,
       this.maxJoints,
@@ -1130,6 +1152,24 @@ export class PhysicsEngine {
     this.avbdState.setPenaltyDecayGamma(this.avbdPenaltyDecayGamma);
     this.avbdState.setPenaltyFloor(this.avbdPenaltyFloor);
     this.avbdState.setPreventPenetratingNormalDropout(this.avbdPreventPenetratingNormalDropout);
+    this.sleep = new SleepStage(
+      this.positionsAttr,
+      this.quaternionsAttr,
+      this.velocitiesAttr,
+      this.bodyConstraintCountsAttr,
+      this.bodyConstraintRefsAttr,
+      this.pairContactsAttr,
+      this.jointRecordsAttr,
+      this.springRecordsAttr,
+      this.sleepAttr,
+      n,
+      this.maxPairContacts,
+      this.maxJoints,
+      this.maxSprings,
+      this.maxConstraintsPerBodySolver,
+      this.sleepParams,
+    );
+    this.sleep.setEnabled(this.sleepEnabled);
     this.contactGeneration.setFriction(this.avbdFrictionStatic);
 
     this.playerControl = new PlayerControlStage(
@@ -1384,6 +1424,7 @@ export class PhysicsEngine {
       );
     }
     this.avbdState.finalizeVelocities(renderer, this.bodyCount, dt);
+    this.sleep.dispatch(renderer, this.bodyCount, dt);
     this.avbdState.capturePhaseDebug(
       renderer,
       pairWarmStartDispatchCount,
@@ -1418,6 +1459,7 @@ export class PhysicsEngine {
     this.bodyConstraintCountsData.fill(0);
     this.bodyConstraintRefsData.fill(0);
     this.pairColorBodyClaimsData.fill(0);
+    this.sleepData.fill(0);
 
     this.accumulator = 0.0;
     this.frameId = 0;
@@ -1452,6 +1494,7 @@ export class PhysicsEngine {
     this.bodyConstraintCountsAttr.needsUpdate = true;
     this.bodyConstraintRefsAttr.needsUpdate = true;
     this.pairColorBodyClaimsAttr.needsUpdate = true;
+    this.sleepAttr.needsUpdate = true;
   }
 
   resetSimulationToInitialPose(): void {
@@ -1569,6 +1612,7 @@ export class PhysicsEngine {
     this.bodyConstraintCountsAttr.needsUpdate = true;
     this.bodyConstraintRefsAttr.needsUpdate = true;
     this.pairColorBodyClaimsAttr.needsUpdate = true;
+    for (let i = 0; i < this.bodyCount; i++) this.resetSleepEntry(i);
   }
 
   setDeltaTime(deltaTime: number): void {
@@ -1676,6 +1720,42 @@ export class PhysicsEngine {
 
   getAvbdFriction(): number {
     return this.avbdFrictionStatic;
+  }
+
+  setSleepEnabled(enabled: boolean): void {
+    this.sleepEnabled = enabled;
+    this.sleep?.setEnabled(enabled);
+  }
+
+  setSleepParams(params: Partial<SleepParams>): void {
+    Object.assign(this.sleepParams, params);
+    this.sleep?.setParams(params);
+  }
+
+  /** 1 per body that is asleep, from a GPU readback. Instrumentation only. */
+  async readSleepFlagsAsync(renderer: any): Promise<Uint8Array | null> {
+    if (!this.initialized) return null;
+    const raw = new Float32Array(await renderer.getArrayBufferAsync(this.sleepAttr));
+    const flags = new Uint8Array(this.bodyCount);
+    for (let i = 0; i < this.bodyCount; i++) {
+      flags[i] = (raw[(i * SLEEP_VEC4S_PER_BODY + SLEEP_STATE_OFFSET) * 4 + 1] ?? 0) > 0.5 ? 1 : 0;
+    }
+    return flags;
+  }
+
+  /** Re-anchor a body at its current CPU-side pose and wake it. */
+  private resetSleepEntry(body: number): void {
+    const base = body * SLEEP_VEC4S_PER_BODY * 4;
+    const vec = body * 4;
+    this.sleepData.set([
+      this.positionsData[vec] ?? 0, this.positionsData[vec + 1] ?? 0, this.positionsData[vec + 2] ?? 0, 0,
+      this.quaternionsData[vec] ?? 0, this.quaternionsData[vec + 1] ?? 0, this.quaternionsData[vec + 2] ?? 0, this.quaternionsData[vec + 3] ?? 1,
+      0, 0, 0, 0,
+    ], base);
+    if (this.initialized) {
+      this.sleepAttr.addUpdateRange(base, SLEEP_VEC4S_PER_BODY * 4);
+      this.sleepAttr.needsUpdate = true;
+    }
   }
 
   getRenderBuffers(): { positions: StorageBufferAttribute; quaternions: StorageBufferAttribute } | null {

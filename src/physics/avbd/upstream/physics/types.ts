@@ -42,6 +42,13 @@ export interface PhysicsConfig {
   bvhBuildOnce?: boolean;
   bvhRebuildIntervalFrames?: number;
   bvhWaitForGpuCompletion?: boolean;
+  /** BODYCOUNT island sleep (gpu/sleep.ts). */
+  enableSleep?: boolean | undefined;
+  sleepRadius?: number | undefined;
+  sleepAngle?: number | undefined;
+  sleepTime?: number | undefined;
+  sleepWakeSpeed?: number | undefined;
+  sleepWakeHops?: number | undefined;
 }
 
 type CommonRigidBodyDesc = {

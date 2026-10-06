@@ -25,6 +25,7 @@ const SPAWN_BASE_Y = 4.0;
 
 const SETTLE_SPEED = 0.15; // m/s: a body counts as settled below this
 const SETTLE_FRACTION_PASS = 0.9;
+const ASLEEP_FRACTION_PASS = 0.9; // with island sleep on (D-017)
 const SETTLE_MAX_SPEED_PASS = 1.0;
 const MIN_PILE_HEIGHT_PASS = 1.0; // a sheet of bodies is not a pile
 const EXPLOSION_SPEED = 15.0; // any body this fast after a poke = explosion
@@ -46,6 +47,9 @@ interface Metrics {
   spreadRadius: number;
   angleOfReposeDeg: number;
   bottomMeanY: number | null;
+  asleepFraction: number;
+  /** Share of the first wave's bodies awake; null before the compression wave. */
+  firstWaveAwake: number | null;
 }
 
 interface Verdicts {
@@ -70,6 +74,8 @@ interface Snapshot {
 
 interface GateDriver {
   step: (n: number) => Promise<Snapshot>;
+  /** Steps inside a WebGPU validation scope; resolves to the first error message, or null. */
+  stepChecked: (n: number) => Promise<string | null>;
   poke: () => Promise<void>;
   drop: () => void;
   state: () => Snapshot & { verdicts: Verdicts; ragdolls: number };
@@ -80,6 +86,7 @@ declare global {
   interface Window {
     __gate?: GateDriver;
     __gateReport?: GateReport;
+    __gateBootError?: string;
   }
 }
 
@@ -130,7 +137,10 @@ async function main(): Promise<void> {
   grid.position.y = 0.001;
   scene.add(ground, grid);
 
-  const solver = new PileSolver(device, { maxBodies: MAX_BODIES });
+  const params = new URLSearchParams(location.search);
+  const sleepOn = params.get('sleep') !== '0';
+  const solver = new PileSolver(device, { maxBodies: MAX_BODIES, sleep: sleepOn });
+  console.info(`[GATE] island sleep ${sleepOn ? 'ON' : 'OFF'}`);
   // Static ground slab; its top face sits at y = 0 under the visual plane.
   solver.addBody({
     position: [0, -1, 0],
@@ -172,6 +182,7 @@ async function main(): Promise<void> {
     ragdollsSpawned++;
   };
   for (let i = 0; i < GATE_RAGDOLLS; i++) spawnRagdoll(i, SPAWN_BASE_Y);
+  const firstWaveLastBody = solver.bodyCount - 1;
 
   let simTime = 0;
   let phase: GatePhase = 'raining';
@@ -185,13 +196,17 @@ async function main(): Promise<void> {
   let pokeTime = 0;
   let pokeWindowMaxSpeed = 0;
   let compressionBaselineMeanY: number | null = null;
+  let peakFirstWaveAwake = 0;
   let bottomCohort: number[] = [];
   let metrics: Metrics | null = null;
   let readbackFailures = 0;
 
+  let sleepFlags: Uint8Array | null = null;
   const readStates = async (): Promise<RigidBodyReadbackState[] | null> => {
     try {
-      return await solver.readStates(renderer);
+      const states = await solver.readStates(renderer);
+      sleepFlags = await solver.readSleepFlags(renderer);
+      return states;
     } catch (err) {
       // Buffers can be GPU-unrealized for the first frames; render once and retry next sample.
       if (++readbackFailures <= 3) console.warn('[GATE] readback skipped:', err);
@@ -230,7 +245,20 @@ async function main(): Promise<void> {
       const ys = bottomCohort.map((b) => states[b]?.position[1]).filter((y): y is number => y !== undefined);
       bottomMeanY = ys.length > 0 ? ys.reduce((a, b) => a + b, 0) / ys.length : null;
     }
+    let asleep = 0;
+    let firstWave = 0;
+    let firstWaveAwake = 0;
+    for (const s of dyn) {
+      const isAsleep = (sleepFlags?.[s.body] ?? 0) === 1;
+      if (isAsleep) asleep++;
+      if (s.body <= firstWaveLastBody) {
+        firstWave++;
+        if (!isAsleep) firstWaveAwake++;
+      }
+    }
     metrics = {
+      asleepFraction: asleep / dyn.length,
+      firstWaveAwake: ragdollsSpawned > GATE_RAGDOLLS && firstWave > 0 ? firstWaveAwake / firstWave : null,
       dynamicCount: dyn.length,
       meanSpeed,
       maxSpeed,
@@ -241,6 +269,7 @@ async function main(): Promise<void> {
       bottomMeanY,
     };
     if (phase === 'poked') pokeWindowMaxSpeed = Math.max(pokeWindowMaxSpeed, maxSpeed);
+    if (phase === 'compressing' && metrics.firstWaveAwake !== null) peakFirstWaveAwake = Math.max(peakFirstWaveAwake, metrics.firstWaveAwake);
     if (phase === 'settled' && bottomCohort.length === 0) {
       bottomCohort = [...dyn].sort((a, b) => a.position[1] - b.position[1]).slice(0, 50).map((s) => s.body);
     }
@@ -252,6 +281,9 @@ async function main(): Promise<void> {
       [`maxSpeed ${m.maxSpeed.toFixed(2)} <= ${SETTLE_MAX_SPEED_PASS}`, m.maxSpeed <= SETTLE_MAX_SPEED_PASS],
       [`pileHeight ${m.pileHeight.toFixed(2)}m >= ${MIN_PILE_HEIGHT_PASS}m`, m.pileHeight >= MIN_PILE_HEIGHT_PASS],
     ];
+    if (sleepOn) {
+      checks.push([`asleep ${(m.asleepFraction * 100).toFixed(1)}% >= ${ASLEEP_FRACTION_PASS * 100}%`, m.asleepFraction >= ASLEEP_FRACTION_PASS]);
+    }
     const pass = checks.every(([, ok]) => ok);
     const detail = checks.map(([txt, ok]) => `${ok ? 'OK' : 'X'} ${txt}`).join(' | ');
     console.info(`[GATE ${label}] ${pass ? 'PASS' : 'FAIL'} -- ${detail}`);
@@ -313,6 +345,7 @@ async function main(): Promise<void> {
           if (compressionBaselineMeanY !== null && m.bottomMeanY !== null) {
             note = `bottom-50 mean y ${compressionBaselineMeanY.toFixed(3)} -> ${m.bottomMeanY.toFixed(3)}`;
           }
+          note += ` | wave woke at most ${(peakFirstWaveAwake * 100).toFixed(1)}% of the settled pile`;
           verdicts.compression = `${evaluateSettle(m, 'compression')} | ${note}`;
           console.info(`[GATE compression] ${note}`);
           setPhase('compression-evaluated', 'compression verdict recorded');
@@ -338,7 +371,7 @@ async function main(): Promise<void> {
       `<strong>BODYCOUNT pile gate</strong>  phase=${phase}`,
       `ragdolls ${ragdollsSpawned}  bodies ${solver.bodyCount}  t=${simTime.toFixed(1)}s`,
       `frame ${lastFrameMs.toFixed(1)} ms  solver ${s.solverMs.toFixed(1)} ms  broadphase ${s.broadPhaseMs.toFixed(1)} ms`,
-      m ? `speed mean ${m.meanSpeed.toFixed(3)} max ${m.maxSpeed.toFixed(2)} m/s  settled ${(m.settledFraction * 100).toFixed(1)}%` : 'sampling...',
+      m ? `speed mean ${m.meanSpeed.toFixed(3)} max ${m.maxSpeed.toFixed(2)} m/s  settled ${(m.settledFraction * 100).toFixed(1)}%  asleep ${(m.asleepFraction * 100).toFixed(1)}%${sleepOn ? '' : ' (sleep OFF)'}` : 'sampling...',
       m ? `pile ${m.pileHeight.toFixed(2)} m  spread r90 ${m.spreadRadius.toFixed(2)} m  repose ~${m.angleOfReposeDeg.toFixed(1)} deg` : '',
       `settle:   <span class="${verdictClass(verdicts.settle)}">${verdicts.settle}</span>`,
       `poke:     <span class="${verdictClass(verdicts.poke)}">${verdicts.poke}</span>`,
@@ -379,11 +412,27 @@ async function main(): Promise<void> {
       renderHud();
       return snapshot();
     },
+    stepChecked: async (n: number) => {
+      device.pushErrorScope('validation');
+      for (let i = 0; i < n; i++) stepSim();
+      const err = await device.popErrorScope();
+      return err ? err.message : null;
+    },
     poke,
     drop,
     state: () => ({ ...snapshot(), verdicts: { ...verdicts }, ragdolls: ragdollsSpawned }),
     tune: (t) => solver.tune(t),
   };
+
+  // Pipelines compile lazily on the first step; trap their validation errors
+  // here so a shader failure is never lost to console-buffer eviction.
+  device.pushErrorScope('validation');
+  stepSim();
+  const bootError = await device.popErrorScope();
+  if (bootError) {
+    window.__gateBootError = bootError.message;
+    console.error('[GATE] GPU validation error on first step:', bootError.message);
+  }
 
   if (new URLSearchParams(location.search).get('auto') === '1') {
     const pump = new MessageChannel();

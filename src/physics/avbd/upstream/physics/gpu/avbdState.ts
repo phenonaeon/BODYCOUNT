@@ -26,6 +26,7 @@ import {
   springRecordHelpers,
 } from './springRecord';
 
+import { SLEEP_STATE_OFFSET, SLEEP_VEC4S_PER_BODY } from './sleep';
 const WORKGROUP_SIZE = 64;
 const AVBD_GAMMA = 0.99;
 const AVBD_BETA = 10.0;
@@ -478,6 +479,7 @@ export class AvbdStateStage {
     pairBodyContactIndices: StorageBufferAttribute,
     bodyColorScratch: StorageBufferAttribute,
     pairActivity: StorageBufferAttribute,
+    sleepData: StorageBufferAttribute,
     maxBodies: number,
     maxPairContacts: number,
     maxJoints: number,
@@ -3086,6 +3088,7 @@ ${inertiaSetup}
         velocities: ptr<storage, array<vec4f>, read_write>,
         prevLinearVelocities: ptr<storage, array<vec4f>, read_write>,
         angularVelocities: ptr<storage, array<vec4f>, read_write>,
+        sleepData: ptr<storage, array<vec4f>, read>,
         dt: f32,
         bodyCount: u32,
         workgroupId: vec3u,
@@ -3100,7 +3103,8 @@ ${inertiaSetup}
         positions[gid] = currentPose;
         quaternions[gid] = currentQ;
 
-        if (currentPose.w == 0.0) {
+        let asleep = sleepData[gid * ${SLEEP_VEC4S_PER_BODY}u + ${SLEEP_STATE_OFFSET}u].y > 0.5;
+        if (currentPose.w == 0.0 || asleep) {
           prevLinearVelocities[gid] = vec4f(0.0);
           velocities[gid] = vec4f(0.0);
           angularVelocities[gid] = vec4f(0.0);
@@ -3133,6 +3137,7 @@ ${inertiaSetup}
       velocities: storage(velocities, 'vec4f', maxBodies),
       prevLinearVelocities: storage(prevLinearVelocities, 'vec4f', maxBodies),
       angularVelocities: storage(angularVelocities, 'vec4f', maxBodies),
+      sleepData: storage(sleepData, 'vec4f', maxBodies * SLEEP_VEC4S_PER_BODY).toReadOnly(),
       dt: uniform(1 / 60 / 4),
       bodyCount: uniform(0),
       workgroupId,

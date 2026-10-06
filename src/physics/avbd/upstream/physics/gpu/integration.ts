@@ -3,6 +3,7 @@ import { StorageBufferAttribute } from 'three/webgpu';
 import { storage, uniform, workgroupId, localId, wgslFn } from './tslCompat';
 import { qmul } from './quatUtils';
 import { assertStorageBufferBudget } from './bindingBudget';
+import { SLEEP_STATE_OFFSET, SLEEP_VEC4S_PER_BODY } from './sleep';
 
 const WORKGROUP_SIZE = 256;
 const INERTIAL_POSE_VEC4S_PER_BODY = 4;
@@ -18,6 +19,7 @@ export class IntegrationStage {
     prevLinearVelocities: StorageBufferAttribute,
     quaternions: StorageBufferAttribute,
     angularVelocities: StorageBufferAttribute,
+    sleepData: StorageBufferAttribute,
     gravity: [number, number, number],
     maxBodies: number,
   ) {
@@ -30,6 +32,7 @@ export class IntegrationStage {
         prevLinearVelocities: ptr<storage, array<vec4f>, read>,
         quaternions: ptr<storage, array<vec4f>, read>,
         angularVelocities: ptr<storage, array<vec4f>, read>,
+        sleepData: ptr<storage, array<vec4f>, read>,
         gravity: vec3f,
         dt: f32,
         bodyCount: u32,
@@ -48,7 +51,9 @@ export class IntegrationStage {
         initialPose[poseBase + 1u] = currentQ;
 
         let inertialBase = gid * ${INERTIAL_POSE_VEC4S_PER_BODY}u;
-        if (invMass == 0.0) {
+        // Static and sleeping bodies hold their pose as the inertial target.
+        let asleep = sleepData[gid * ${SLEEP_VEC4S_PER_BODY}u + ${SLEEP_STATE_OFFSET}u].y > 0.5;
+        if (invMass == 0.0 || asleep) {
           inertialPose[inertialBase] = vec4f(currentPos, invMass);
           inertialPose[inertialBase + 1u] = currentQ;
           inertialPose[inertialBase + 2u] = vec4f(currentPos, invMass);
@@ -87,13 +92,14 @@ export class IntegrationStage {
       prevLinearVelocities: storage(prevLinearVelocities, 'vec4f', maxBodies).toReadOnly(),
       quaternions: storage(quaternions, 'vec4f', maxBodies).toReadOnly(),
       angularVelocities: storage(angularVelocities, 'vec4f', maxBodies).toReadOnly(),
+      sleepData: storage(sleepData, 'vec4f', maxBodies * SLEEP_VEC4S_PER_BODY).toReadOnly(),
       gravity: uniform(new THREE.Vector3(...gravity)),
       dt: uniform(1 / 60 / 4),
       bodyCount: uniform(0),
       workgroupId,
       localId,
     }).computeKernel([WORKGROUP_SIZE, 1, 1]).setName('Physics Integrate + AVBD Initialize Primal Guess');
-    assertStorageBufferBudget('Physics Integrate + AVBD Initialize Primal Guess', 7);
+    assertStorageBufferBudget('Physics Integrate + AVBD Initialize Primal Guess', 8);
   }
 
   dispatch(renderer: any, bodyCount: number, dt: number): void {
