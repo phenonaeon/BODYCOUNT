@@ -423,8 +423,12 @@ async function main(): Promise<void> {
       return err ? err.message : null;
     },
     sleepStats: async () => {
+      // Hold the autorun so positions and anchors come from the same instant.
+      const wasPaused = paused;
+      paused = true;
       const states = await readStates();
       const raw = await solver.readSleepData(renderer);
+      paused = wasPaused;
       if (!states || !raw) return null;
       const dyn = states.filter((st) => st.inverseMass > 0);
       const quietBuckets = [0, 0.05, 0.1, 0.25, 0.5];
@@ -485,6 +489,10 @@ async function main(): Promise<void> {
         return finish(true);
       }
       if (simTime > COMPRESS_TIMEOUT_S) return finish(true);
+      if (paused) {
+        setTimeout(() => pump.port2.postMessage(0), 100);
+        return;
+      }
       for (let i = 0; i < 30; i++) stepSim();
       steps += 30;
       await sampleMetrics();

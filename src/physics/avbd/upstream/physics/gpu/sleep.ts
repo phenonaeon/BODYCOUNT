@@ -6,8 +6,8 @@
 //    stayed within `sleepRadius` / `sleepAngle` of an anchor pose for
 //    `sleepTime`. AVBD's settled heaps jitter at 0.15-0.5 m/s in place; a
 //    speed threshold never fires on them, a displacement threshold does.
-//  - Wake is a *bounded ripple*, not whole-island. A disturbed body emits a
-//    wake level of `wakeHops`, which decays by one per hop through the
+//  - Wake is a *bounded ripple*, not whole-island. A body moving faster than
+//    `wakeSpeed` (an impact, not creep) emits a wake level of `wakeHops`, which decays by one per hop through the
 //    contact/joint graph. Box2D-style island wake would wake an entire heap
 //    whenever one body lands on it, and in a witness sequence one always is.
 //
@@ -151,8 +151,9 @@ export class SleepStage {
           neighbourWake = max(neighbourWake, sleepData[other * ${SLEEP_VEC4S_PER_BODY}u + ${SLEEP_STATE_OFFSET}u].x);
         }
 
-        let disturbed = leftAnchor || fast;
-        let wake = select(max(neighbourWake - 1.0, 0.0), wakeHops, disturbed);
+        // Only impact-speed motion ripples outward. Leaving the anchor (slow
+        // creep, settling compaction) restarts this body's own clock and no more.
+        let wake = select(max(neighbourWake - 1.0, 0.0), wakeHops, fast);
 
         var anchorPos = anchor.xyz;
         var nextAnchorQ = anchorQ;

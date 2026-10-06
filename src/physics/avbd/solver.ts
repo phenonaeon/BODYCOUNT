@@ -37,7 +37,7 @@ export const PILE_DEFAULTS = {
   sleepRadius: 0.02,
   sleepAngle: 0.05,
   sleepTime: 0.5,
-  sleepWakeSpeed: 0.6,
+  sleepWakeSpeed: 1.0,
   sleepWakeHops: 3,
 } as const;
 
