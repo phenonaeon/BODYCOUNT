@@ -58,3 +58,6 @@ desktop.ini
 # vendored reference clones (own nested git; gate spike lives on the
 # clone's bodycount-gate branch; clean vendor lands in src/physics/avbd)
 /tools/vendor/
+
+# frozen gate builds for regression runs
+/.gate-dist/

@@ -1,0 +1,1132 @@
+From 6cb14023066f414e7da369815ed7ca347bcb387b
+Date: 2026-04-09 08:41:25 +0200
+Subject: Remove sleep while we improve performance of main path
+
+
+diff --git a/src/avbdRegressionMain.ts b/src/avbdRegressionMain.ts
+index ee603b4..e9502ca 100644
+--- a/src/avbdRegressionMain.ts
++++ b/src/avbdRegressionMain.ts
+@@ -399,7 +399,6 @@ function createReferencePhysics(device: GPUDevice, maxBodies: number, bodySolveM
+     bvhBuildOnce: false,
+     bvhRebuildIntervalFrames: 1,
+     bvhWaitForGpuCompletion: false,
+-    enableSleep: false,
+     avbdFriction: AVBD_FRICTION_STATIC,
+     avbdBodySolveMode: bodySolveMode,
+   });
+diff --git a/src/main.ts b/src/main.ts
+index a899a00..d5efcf5 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1342,7 +1342,6 @@ async function main() {
+     bvhBuildOnce: false,
+     bvhRebuildIntervalFrames: 1,
+     bvhWaitForGpuCompletion: false,
+-    enableSleep: false,
+     avbdFriction: AVBD_FRICTION_STATIC,
+     avbdBodySolveMode: 'colored',
+   });
+@@ -1420,7 +1419,6 @@ async function main() {
+       layout: stackConfig.layout,
+       ...(stackConfig.grid ? { grid: stackConfig.grid } : {}),
+       ...(stackConfig.pyramidWall ? { pyramidWall: stackConfig.pyramidWall } : {}),
+-      startSleeping: false,
+       emitter: {
+         enabled: false,
+         rate: 24.0,
+diff --git a/src/physics/PhysicsEngine.ts b/src/physics/PhysicsEngine.ts
+index 09a31e8..4c28840 100644
+--- a/src/physics/PhysicsEngine.ts
++++ b/src/physics/PhysicsEngine.ts
+@@ -10,7 +10,6 @@ import type {
+ import { IntegrationStage } from './gpu/integration';
+ import { ContactGenerationStage } from './gpu/contactGeneration';
+ import { AvbdStateStage } from './gpu/avbdState';
+-import { SleepStage } from './gpu/sleep';
+ import { BroadPhaseStage } from './gpu/broadPhase';
+ import { DerivedInertiaStage } from './gpu/derivedInertia';
+ import { PlayerControlStage, type PlayerProbeState } from './gpu/playerControl';
+@@ -337,15 +336,10 @@ export class PhysicsEngine {
+   private readonly bvhBuildOnce: boolean;
+   private readonly bvhRebuildIntervalFrames: number;
+   private readonly bvhWaitForGpuCompletion: boolean;
+-  private readonly enableSleep: boolean;
+   private avbdPairSweeps: number;
+   private solverIterations: number;
+   private readonly maxPairSolveColorCount: number;
+   private activePairSolveColorCount: number;
+-  private readonly sleepLinearThreshold: number;
+-  private readonly sleepAngularThreshold: number;
+-  private readonly sleepTimeThreshold: number;
+-  private readonly sleepWakeImpulseThreshold: number;
+   private avbdFrictionStatic: number;
+   private avbdDualUpdateBeta: number;
+   private avbdRegularizationAlpha: number;
+@@ -364,8 +358,6 @@ export class PhysicsEngine {
+   private initialPoseData: Float32Array;    // [initial position vec4, initial quaternion vec4] per body
+   private initialLinearVelData: Float32Array; // initial linear velocity vec4 per body
+   private initialAngularVelData: Float32Array; // initial angular velocity vec4 per body
+-  private initialSleepTimersData: Float32Array; // initial sleep timer per body
+-  private initialSleepStateData: Uint32Array; // initial sleep state per body
+   private inertialPoseData: Float32Array;   // [inertial pose, current solve pose] as 4 vec4s per body
+   private velocitiesData: Float32Array;     // (vx, vy, vz, 0)
+   private prevLinearVelData: Float32Array;  // previous-step linear velocity for adaptive warmstart
+@@ -396,8 +388,6 @@ export class PhysicsEngine {
+   private pairActiveContactsData: Uint32Array;       // [count, contactIdx0, contactIdx1, ...]
+   private pairIgnoredBitsData: Uint32Array;          // pair-index bitset for collision filtering
+   private pairColorBodyClaimsData: Uint32Array;    // temporary body claims for coloring
+-  private sleepTimersData: Float32Array;      // seconds under sleep threshold
+-  private sleepStateData: Uint32Array;        // 0 = awake, 1 = sleeping
+ 
+   // GPU storage buffers
+   private positionsAttr!: StorageBufferAttribute;
+@@ -424,8 +414,6 @@ export class PhysicsEngine {
+   private pairActiveCandidateSlotsAttr!: StorageBufferAttribute;
+   private pairActiveContactsAttr!: StorageBufferAttribute;
+   private pairColorBodyClaimsAttr!: StorageBufferAttribute;
+-  private sleepTimersAttr!: StorageBufferAttribute;
+-  private sleepStateAttr!: StorageBufferAttribute;
+ 
+   // Pipeline stages
+   private integration!: IntegrationStage;
+@@ -433,16 +421,12 @@ export class PhysicsEngine {
+   private derivedInertia!: DerivedInertiaStage;
+   private contactGeneration!: ContactGenerationStage;
+   private avbdState!: AvbdStateStage;
+-  private sleep!: SleepStage;
+   private playerControl?: PlayerControlStage;
+   private pairDispatchTruncationWarned = false;
+   private waitingForInitialCandidatePairs = true;
+   private frameId = 0;
+   private debugBehaviorEnabled = false;
+   private debugLogEveryNFrames = 30;
+-  private sleepDebugReadbackInFlight = false;
+-  private lastSleepDebugLogFrame = -1;
+-  private sleepDebugEveryNFrames = 30;
+   private supportDebugReadbackInFlight = false;
+   private lastSupportDebugLogFrame = -1;
+   private supportDebugEveryNFrames = 30;
+@@ -484,17 +468,12 @@ export class PhysicsEngine {
+     this.bvhBuildOnce = config.bvhBuildOnce ?? false;
+     this.bvhRebuildIntervalFrames = Math.max(1, Math.floor(config.bvhRebuildIntervalFrames ?? 1));
+     this.bvhWaitForGpuCompletion = config.bvhWaitForGpuCompletion ?? false;
+-    this.enableSleep = config.enableSleep ?? false;
+     this.avbdPairSweeps = Math.max(1, Math.min(4, Math.floor(config.avbdPairSweeps ?? 2)));
+     this.avbdFrictionStatic = Math.max(0.0, config.avbdFriction ?? AVBD_FRICTION_STATIC);
+     this.avbdDualUpdateBeta = Math.max(0.0, config.avbdDualUpdateBeta ?? 10000.0);
+     this.avbdRegularizationAlpha = Math.max(0.0, Math.min(1.0, config.avbdRegularizationAlpha ?? AVBD_REGULARIZATION_ALPHA));
+     this.avbdPenaltyDecayGamma = Math.max(0.0, Math.min(1.0, config.avbdPenaltyDecayGamma ?? 0.99));
+     this.avbdBodySolveMode = config.avbdBodySolveMode ?? 'colored';
+-    this.sleepLinearThreshold = config.sleepLinearThreshold ?? 0.06;
+-    this.sleepAngularThreshold = config.sleepAngularThreshold ?? 0.2;
+-    this.sleepTimeThreshold = config.sleepTimeThreshold ?? 0.35;
+-    this.sleepWakeImpulseThreshold = config.sleepWakeImpulseThreshold ?? 0.3;
+ 
+     const n = config.maxBodies;
+     if (n > 65536) {
+@@ -528,8 +507,6 @@ export class PhysicsEngine {
+     this.initialPoseData = new Float32Array(n * 8);
+     this.initialLinearVelData = new Float32Array(n * 4);
+     this.initialAngularVelData = new Float32Array(n * 4);
+-    this.initialSleepTimersData = new Float32Array(n);
+-    this.initialSleepStateData = new Uint32Array(n);
+     this.inertialPoseData = new Float32Array(n * INERTIAL_POSE_FLOATS_PER_BODY);
+     this.velocitiesData = new Float32Array(n * 4);
+     this.prevLinearVelData = new Float32Array(n * 4);
+@@ -570,8 +547,6 @@ export class PhysicsEngine {
+       this.pairIgnoredBitsOffset + ignoredPairWords,
+     );
+     this.pairColorBodyClaimsData = new Uint32Array(n);
+-    this.sleepTimersData = new Float32Array(n);
+-    this.sleepStateData = new Uint32Array(n);
+ 
+     this.initPairTable();
+   }
+@@ -695,12 +670,6 @@ export class PhysicsEngine {
+       }
+     }
+ 
+-    const startSleeping = this.enableSleep && (desc.startSleeping ?? false);
+-    this.sleepTimersData[i] = startSleeping ? this.sleepTimeThreshold : 0;
+-    this.sleepStateData[i] = startSleeping ? 1 : 0;
+-    this.initialSleepTimersData[i] = this.sleepTimersData[i];
+-    this.initialSleepStateData[i] = this.sleepStateData[i];
+-
+     // Support runtime spawning after GPU init.
+     if (this.initialized) {
+       const vec4Start = i * 4;
+@@ -720,9 +689,6 @@ export class PhysicsEngine {
+       this.angularVelAttr.addUpdateRange(vec4Start, vec4Count);
+       this.inverseInertiaAttr.addUpdateRange(vec4Start, vec4Count);
+ 
+-      this.sleepTimersAttr.addUpdateRange(i, 1);
+-      this.sleepStateAttr.addUpdateRange(i, 1);
+-
+       this.positionsAttr.needsUpdate = true;
+       this.initialPoseAttr.needsUpdate = true;
+       this.inertialPoseAttr.needsUpdate = true;
+@@ -732,8 +698,6 @@ export class PhysicsEngine {
+       this.quaternionsAttr.needsUpdate = true;
+       this.angularVelAttr.needsUpdate = true;
+       this.inverseInertiaAttr.needsUpdate = true;
+-      this.sleepTimersAttr.needsUpdate = true;
+-      this.sleepStateAttr.needsUpdate = true;
+     }
+ 
+     this.waitingForInitialCandidatePairs = this.enableBvhBuild && this.bodyCount > this.bruteForceMaxBodies;
+@@ -826,10 +790,6 @@ export class PhysicsEngine {
+       this.angularVelData[bodyBase + 1] = angularVelocity[1];
+       this.angularVelData[bodyBase + 2] = angularVelocity[2];
+     }
+-
+-    this.sleepTimersData[body] = 0.0;
+-    this.sleepStateData[body] = 0;
+-
+     if (this.initialized) {
+       this.positionsAttr.addUpdateRange(bodyBase, 4);
+       this.positionsAttr.needsUpdate = true;
+@@ -851,10 +811,6 @@ export class PhysicsEngine {
+         this.angularVelAttr.addUpdateRange(bodyBase, 4);
+         this.angularVelAttr.needsUpdate = true;
+       }
+-      this.sleepTimersAttr.addUpdateRange(body, 1);
+-      this.sleepTimersAttr.needsUpdate = true;
+-      this.sleepStateAttr.addUpdateRange(body, 1);
+-      this.sleepStateAttr.needsUpdate = true;
+     }
+   }
+ 
+@@ -1154,8 +1110,6 @@ export class PhysicsEngine {
+     this.pairActiveCandidateSlotsAttr = this.pairActivityAttr;
+     this.pairActiveContactsAttr = this.pairActivityAttr;
+     this.pairColorBodyClaimsAttr = new StorageBufferAttribute(this.pairColorBodyClaimsData, 1);
+-    this.sleepTimersAttr = new StorageBufferAttribute(this.sleepTimersData, 1);
+-    this.sleepStateAttr = new StorageBufferAttribute(this.sleepStateData, 1);
+ 
+     this.integration = new IntegrationStage(
+       this.positionsAttr,
+@@ -1163,7 +1117,6 @@ export class PhysicsEngine {
+       this.velocitiesAttr,
+       this.quaternionsAttr,
+       this.angularVelAttr,
+-      this.sleepStateAttr,
+       n,
+     );
+ 
+@@ -1230,7 +1183,6 @@ export class PhysicsEngine {
+       this.velocitiesAttr,
+       this.prevLinearVelAttr,
+       this.angularVelAttr,
+-      this.sleepStateAttr,
+       this.inverseInertiaAttr,
+       this.derivedInvInertiaAttr,
+       this.bodyConstraintCountsAttr,
+@@ -1263,29 +1215,10 @@ export class PhysicsEngine {
+     this.contactGeneration.setUseManifoldSharedTangentBasis(this.avbdUseManifoldSharedTangentBasis);
+     this.contactGeneration.setZeroTangentialC0All(this.avbdZeroTangentialC0All);
+ 
+-    this.sleep = new SleepStage(
+-      this.inverseInertiaAttr,
+-      this.velocitiesAttr,
+-      this.angularVelAttr,
+-      this.sleepStateAttr,
+-      this.pairContactsAttr,
+-      this.pairBodyContactCountsAttr,
+-      this.pairBodyContactIndicesAttr,
+-      this.sleepTimersAttr,
+-      n,
+-      this.maxPairContacts,
+-      this.maxContactsPerBodySolver,
+-      this.sleepLinearThreshold,
+-      this.sleepAngularThreshold,
+-      this.sleepTimeThreshold,
+-      this.sleepWakeImpulseThreshold,
+-    );
+-
+     this.playerControl = new PlayerControlStage(
+       this.positionsAttr,
+       this.velocitiesAttr,
+       this.angularVelAttr,
+-      this.sleepStateAttr,
+       this.pairBodyContactCountsAttr,
+       this.pairBodyContactIndicesAttr,
+       this.pairContactsAttr,
+@@ -1327,8 +1260,6 @@ export class PhysicsEngine {
+       this.pairActiveCandidateSlotsAttr.needsUpdate = true;
+       this.pairActiveContactsAttr.needsUpdate = true;
+       this.pairColorBodyClaimsAttr.needsUpdate = true;
+-      this.sleepTimersAttr.needsUpdate = true;
+-      this.sleepStateAttr.needsUpdate = true;
+     }
+ 
+     this.accumulator += Math.min(realDt, 0.05);
+@@ -1444,7 +1375,6 @@ export class PhysicsEngine {
+     if (advancedSimulation) {
+       this.logSupportDiagnostics(renderer);
+     }
+-    this.logSleepDebug(renderer);
+   }
+ 
+   private substep(
+@@ -1546,9 +1476,6 @@ export class PhysicsEngine {
+       mainTangentialAlpha,
+     );
+     this.avbdState.maybeLogDebug(renderer, this.frameId, pairWarmStartDispatchCount, this.bodyCount);
+-    if (this.enableSleep) {
+-      this.sleep.dispatch(renderer, this.bodyCount, dt);
+-    }
+     this.stats.solverMs = performance.now() - t0;
+     this.stats.velocityUpdateMs = 0;
+   }
+@@ -1574,16 +1501,11 @@ export class PhysicsEngine {
+     this.bodyConstraintCountsData.fill(0);
+     this.bodyConstraintRefsData.fill(0);
+     this.pairColorBodyClaimsData.fill(0);
+-    this.sleepTimersData.fill(0.0);
+-    this.sleepStateData.fill(0);
+ 
+     this.accumulator = 0.0;
+     this.frameId = 0;
+     this.pairDispatchTruncationWarned = false;
+     this.waitingForInitialCandidatePairs = false;
+-
+-    this.sleepDebugReadbackInFlight = false;
+-    this.lastSleepDebugLogFrame = -1;
+     this.supportDebugReadbackInFlight = false;
+     this.lastSupportDebugLogFrame = -1;
+     this.prevSupportBodyCount = -1;
+@@ -1613,8 +1535,6 @@ export class PhysicsEngine {
+     this.bodyConstraintCountsAttr.needsUpdate = true;
+     this.bodyConstraintRefsAttr.needsUpdate = true;
+     this.pairColorBodyClaimsAttr.needsUpdate = true;
+-    this.sleepTimersAttr.needsUpdate = true;
+-    this.sleepStateAttr.needsUpdate = true;
+   }
+ 
+   resetSimulationToInitialPose(): void {
+@@ -1667,9 +1587,6 @@ export class PhysicsEngine {
+       this.angularVelData[bodyBase + 1] = this.initialAngularVelData[bodyBase + 1];
+       this.angularVelData[bodyBase + 2] = this.initialAngularVelData[bodyBase + 2];
+       this.angularVelData[bodyBase + 3] = this.initialAngularVelData[bodyBase + 3];
+-
+-      this.sleepTimersData[i] = this.initialSleepTimersData[i];
+-      this.sleepStateData[i] = this.initialSleepStateData[i];
+     }
+ 
+     // Clear warmstart/contact caches so a reset starts from a clean constraint state.
+@@ -1701,9 +1618,6 @@ export class PhysicsEngine {
+     this.frameId = 0;
+     this.pairDispatchTruncationWarned = false;
+     this.waitingForInitialCandidatePairs = this.enableBvhBuild && this.bodyCount > this.bruteForceMaxBodies;
+-
+-    this.sleepDebugReadbackInFlight = false;
+-    this.lastSleepDebugLogFrame = -1;
+     this.supportDebugReadbackInFlight = false;
+     this.lastSupportDebugLogFrame = -1;
+     this.prevSupportBodyCount = -1;
+@@ -1738,8 +1652,6 @@ export class PhysicsEngine {
+     this.bodyConstraintCountsAttr.needsUpdate = true;
+     this.bodyConstraintRefsAttr.needsUpdate = true;
+     this.pairColorBodyClaimsAttr.needsUpdate = true;
+-    this.sleepTimersAttr.needsUpdate = true;
+-    this.sleepStateAttr.needsUpdate = true;
+   }
+ 
+   setDeltaTime(deltaTime: number): void {
+@@ -1923,8 +1835,6 @@ export class PhysicsEngine {
+     this.broadPhase?.setDebugEnabled?.(enabled);
+     this.contactGeneration?.setDebugEnabled?.(enabled);
+     this.avbdState?.setDebugEnabled?.(enabled);
+-    this.sleepDebugReadbackInFlight = false;
+-    this.lastSleepDebugLogFrame = -1;
+     this.supportDebugReadbackInFlight = false;
+     this.lastSupportDebugLogFrame = -1;
+     this.prevSupportBodyCount = -1;
+@@ -1939,9 +1849,7 @@ export class PhysicsEngine {
+   setDebugLogEveryFrame(enabled: boolean): void {
+     const interval = enabled ? 1 : 30;
+     this.debugLogEveryNFrames = interval;
+-    this.sleepDebugEveryNFrames = interval;
+     this.supportDebugEveryNFrames = interval;
+-    this.lastSleepDebugLogFrame = -1;
+     this.lastSupportDebugLogFrame = -1;
+     this.broadPhase?.setDebugLogInterval?.(interval);
+     this.contactGeneration?.setDebugLogInterval?.(interval);
+@@ -1989,7 +1897,6 @@ export class PhysicsEngine {
+       position: [values[0], values[1], values[2]],
+       velocity: [values[4], values[5], values[6]],
+       grounded: values[3] > 0.5,
+-      sleeping: values[7] > 0.5,
+     };
+   }
+ 
+@@ -2466,34 +2373,4 @@ export class PhysicsEngine {
+     });
+   }
+ 
+-  private logSleepDebug(renderer: any): void {
+-    if (!this.debugBehaviorEnabled) return;
+-    if (!this.enableSleep) return;
+-    if (this.sleepDebugReadbackInFlight) return;
+-    if (this.lastSleepDebugLogFrame >= 0 && this.frameId - this.lastSleepDebugLogFrame < this.sleepDebugEveryNFrames) {
+-      return;
+-    }
+-    if (!renderer || typeof renderer.getArrayBufferAsync !== 'function') {
+-      return;
+-    }
+-
+-    this.sleepDebugReadbackInFlight = true;
+-    this.lastSleepDebugLogFrame = this.frameId;
+-    renderer.getArrayBufferAsync(this.sleepStateAttr).then((raw: ArrayBuffer) => {
+-      const values = new Uint32Array(raw);
+-      const count = Math.min(this.bodyCount, values.length);
+-      let sleeping = 0;
+-      for (let i = 0; i < count; i++) {
+-        sleeping += values[i] > 0 ? 1 : 0;
+-      }
+-      console.log(
+-        `[Sleep Debug] frame=${this.frameId} bodies=${this.bodyCount} sleeping=${sleeping} enabled=${this.enableSleep}`,
+-      );
+-    }).catch((error: unknown) => {
+-      console.warn('Sleep debug readback failed:', error);
+-    }).finally(() => {
+-      this.sleepDebugReadbackInFlight = false;
+-    });
+-  }
+-
+ }
+diff --git a/src/physics/gpu/avbdState.ts b/src/physics/gpu/avbdState.ts
+index a1a8f0d..a38cf2e 100644
+--- a/src/physics/gpu/avbdState.ts
++++ b/src/physics/gpu/avbdState.ts
+@@ -476,7 +476,6 @@ export class AvbdStateStage {
+     velocities: StorageBufferAttribute,
+     prevLinearVelocities: StorageBufferAttribute,
+     angularVelocities: StorageBufferAttribute,
+-    sleepState: StorageBufferAttribute,
+     inverseInertia: StorageBufferAttribute,
+     derivedInvInertia: StorageBufferAttribute,
+     bodyConstraintCounts: StorageBufferAttribute,
+@@ -1685,7 +1684,6 @@ export class AvbdStateStage {
+         velocities: ptr<storage, array<vec4f>, read>,
+         prevLinearVelocities: ptr<storage, array<vec4f>, read>,
+         angularVelocities: ptr<storage, array<vec4f>, read>,
+-        sleepState: ptr<storage, array<u32>, read>,
+         gravity: vec3f,
+         dt: f32,
+         bodyCount: u32,
+@@ -1709,14 +1707,6 @@ export class AvbdStateStage {
+           return;
+         }
+ 
+-        if (sleepState[gid] > 0u) {
+-          inertialPose[poseBase] = vec4f(initialPos, invMass);
+-          inertialPose[poseBase + 1u] = initialQ;
+-          inertialPose[poseBase + 2u] = vec4f(initialPos, invMass);
+-          inertialPose[poseBase + 3u] = initialQ;
+-          return;
+-        }
+-
+         let v = velocities[gid].xyz;
+         let prevV = prevLinearVelocities[gid].xyz;
+         let w = angularVelocities[gid].xyz;
+@@ -1748,7 +1738,6 @@ export class AvbdStateStage {
+       velocities: storage(velocities, 'vec4f', maxBodies).toReadOnly(),
+       prevLinearVelocities: storage(prevLinearVelocities, 'vec4f', maxBodies).toReadOnly(),
+       angularVelocities: storage(angularVelocities, 'vec4f', maxBodies).toReadOnly(),
+-      sleepState: storage(sleepState, 'uint', maxBodies).toReadOnly(),
+       gravity: uniform(new THREE.Vector3(...gravity)),
+       dt: uniform(1 / 60 / 4),
+       bodyCount: uniform(0),
+@@ -2883,7 +2872,7 @@ ${inertiaSetup}
+         let storedPenaltyTB = penaltyTB;
+         let storedPenaltyN = penaltyN;
+         // pairLambdas mirrors the live dual state in positive magnitudes for
+-        // sleep/wake heuristics and debugging. It is derived state, not the
++        // debug/readback. It is derived state, not the
+         // authoritative contact record.
+         let pairLambdaTB = dualTB;
+         let pairLambdaN = -dualN;
+@@ -3052,7 +3041,6 @@ ${inertiaSetup}
+         velocities: ptr<storage, array<vec4f>, read_write>,
+         prevLinearVelocities: ptr<storage, array<vec4f>, read_write>,
+         angularVelocities: ptr<storage, array<vec4f>, read_write>,
+-        sleepState: ptr<storage, array<u32>, read>,
+         dt: f32,
+         bodyCount: u32,
+         workgroupId: vec3u,
+@@ -3067,7 +3055,7 @@ ${inertiaSetup}
+         positions[gid] = currentPose;
+         quaternions[gid] = currentQ;
+ 
+-        if (currentPose.w == 0.0 || sleepState[gid] > 0u) {
++        if (currentPose.w == 0.0) {
+           prevLinearVelocities[gid] = vec4f(0.0);
+           velocities[gid] = vec4f(0.0);
+           angularVelocities[gid] = vec4f(0.0);
+@@ -3100,7 +3088,6 @@ ${inertiaSetup}
+       velocities: storage(velocities, 'vec4f', maxBodies),
+       prevLinearVelocities: storage(prevLinearVelocities, 'vec4f', maxBodies),
+       angularVelocities: storage(angularVelocities, 'vec4f', maxBodies),
+-      sleepState: storage(sleepState, 'uint', maxBodies).toReadOnly(),
+       dt: uniform(1 / 60 / 4),
+       bodyCount: uniform(0),
+       workgroupId,
+diff --git a/src/physics/gpu/integration.ts b/src/physics/gpu/integration.ts
+index e94d303..f7acc82 100644
+--- a/src/physics/gpu/integration.ts
++++ b/src/physics/gpu/integration.ts
+@@ -12,7 +12,6 @@ export class IntegrationStage {
+     velocities: StorageBufferAttribute,
+     quaternions: StorageBufferAttribute,
+     angularVelocities: StorageBufferAttribute,
+-    sleepState: StorageBufferAttribute,
+     maxBodies: number,
+   ) {
+     const shader = wgslFn(/* wgsl */`
+@@ -22,7 +21,6 @@ export class IntegrationStage {
+         velocities: ptr<storage, array<vec4f>, read_write>,
+         quaternions: ptr<storage, array<vec4f>, read_write>,
+         angularVelocities: ptr<storage, array<vec4f>, read_write>,
+-        sleepState: ptr<storage, array<u32>, read>,
+         bodyCount: u32,
+         workgroupId: vec3u,
+         localId: vec3u,
+@@ -37,12 +35,6 @@ export class IntegrationStage {
+         let poseBase = gid * 2u;
+         initialPose[poseBase] = positions[gid];
+         initialPose[poseBase + 1u] = quaternions[gid];
+-
+-        if (sleepState[gid] > 0u) {
+-          velocities[gid] = vec4f(0.0);
+-          angularVelocities[gid] = vec4f(0.0);
+-          return;
+-        }
+       }
+     `);
+ 
+@@ -52,7 +44,6 @@ export class IntegrationStage {
+       velocities: storage(velocities, 'vec4f', maxBodies),
+       quaternions: storage(quaternions, 'vec4f', maxBodies),
+       angularVelocities: storage(angularVelocities, 'vec4f', maxBodies),
+-      sleepState: storage(sleepState, 'uint', maxBodies).toReadOnly(),
+       bodyCount: uniform(0),
+       workgroupId,
+       localId,
+diff --git a/src/physics/gpu/playerControl.ts b/src/physics/gpu/playerControl.ts
+index 9981d51..3476065 100644
+--- a/src/physics/gpu/playerControl.ts
++++ b/src/physics/gpu/playerControl.ts
+@@ -11,7 +11,6 @@ export type PlayerProbeState = {
+   position: [number, number, number];
+   velocity: [number, number, number];
+   grounded: boolean;
+-  sleeping: boolean;
+ };
+ 
+ export class PlayerControlStage {
+@@ -23,7 +22,6 @@ export class PlayerControlStage {
+     positions: StorageBufferAttribute,
+     velocities: StorageBufferAttribute,
+     angularVelocities: StorageBufferAttribute,
+-    sleepState: StorageBufferAttribute,
+     pairBodyContactCounts: StorageBufferAttribute,
+     pairBodyContactIndices: StorageBufferAttribute,
+     pairContacts: StorageBufferAttribute,
+@@ -37,7 +35,6 @@ export class PlayerControlStage {
+       fn compute(
+         velocities: ptr<storage, array<vec4f>, read_write>,
+         angularVelocities: ptr<storage, array<vec4f>, read_write>,
+-        sleepState: ptr<storage, array<u32>, read_write>,
+         bodyCount: u32,
+         bodyIndex: u32,
+         targetVelocity: vec3f,
+@@ -48,14 +45,6 @@ export class PlayerControlStage {
+       ) -> void {
+         if (bodyIndex >= bodyCount) { return; }
+ 
+-        if (
+-          jumpRequest > 0u ||
+-          abs(targetVelocity.x) > 1e-4 ||
+-          abs(targetVelocity.z) > 1e-4
+-        ) {
+-          sleepState[bodyIndex] = 0u;
+-        }
+-
+         var v = velocities[bodyIndex];
+         let gain = clamp(moveGain, 0.0, 1.0);
+         v.x = v.x + (targetVelocity.x - v.x) * gain;
+@@ -73,7 +62,6 @@ export class PlayerControlStage {
+     this.controlKernel = controlShader({
+       velocities: storage(velocities, 'vec4f', maxBodies),
+       angularVelocities: storage(angularVelocities, 'vec4f', maxBodies),
+-      sleepState: storage(sleepState, 'uint', maxBodies),
+       bodyCount: uniform(0),
+       bodyIndex: uniform(0),
+       targetVelocity: uniform(new THREE.Vector3(0, 0, 0)),
+@@ -87,7 +75,6 @@ export class PlayerControlStage {
+       fn compute(
+         positions: ptr<storage, array<vec4f>, read>,
+         velocities: ptr<storage, array<vec4f>, read>,
+-        sleepState: ptr<storage, array<u32>, read>,
+         pairBodyContactCounts: ptr<storage, array<u32>, read>,
+         pairBodyContactIndices: ptr<storage, array<u32>, read>,
+         pairContacts: ptr<storage, array<vec4f>, read_write>,
+@@ -125,16 +112,14 @@ export class PlayerControlStage {
+         }
+ 
+         let groundedF = select(0.0, 1.0, grounded);
+-        let sleepingF = select(0.0, 1.0, sleepState[bodyIndex] > 0u);
+         probeState[0u] = vec4f(pos, groundedF);
+-        probeState[1u] = vec4f(vel, sleepingF);
++        probeState[1u] = vec4f(vel, 0.0);
+       }
+     `);
+ 
+     this.probeKernel = probeShader({
+       positions: storage(positions, 'vec4f', maxBodies).toReadOnly(),
+       velocities: storage(velocities, 'vec4f', maxBodies).toReadOnly(),
+-      sleepState: storage(sleepState, 'uint', maxBodies).toReadOnly(),
+       pairBodyContactCounts: storage(pairBodyContactCounts, 'uint', maxBodies).toReadOnly(),
+       pairBodyContactIndices: storage(pairBodyContactIndices, 'uint', maxBodies * maxPairContactsPerBody).toReadOnly(),
+       pairContacts: storage(pairContacts, 'vec4f', maxPairContacts * CONTACT_RECORD_VEC4S),
+diff --git a/src/physics/gpu/sleep.ts b/src/physics/gpu/sleep.ts
+deleted file mode 100644
+index 4e1e111..0000000
+--- a/src/physics/gpu/sleep.ts
++++ /dev/null
+@@ -1,142 +0,0 @@
+-import { StorageBufferAttribute } from 'three/webgpu';
+-import { storage, uniform, workgroupId, localId, wgslFn } from './tslCompat';
+-import { CONTACT_RECORD_SHADOW_OFFSET, CONTACT_RECORD_VEC4S } from './contactRecord';
+-
+-const WORKGROUP_SIZE = 256;
+-
+-export class SleepStage {
+-  private kernel: any;
+-
+-  constructor(
+-    inverseInertia: StorageBufferAttribute,
+-    velocities: StorageBufferAttribute,
+-    angularVelocities: StorageBufferAttribute,
+-    sleepState: StorageBufferAttribute,
+-    pairContacts: StorageBufferAttribute,
+-    pairBodyContactCounts: StorageBufferAttribute,
+-    pairBodyContactIndices: StorageBufferAttribute,
+-    sleepTimers: StorageBufferAttribute,
+-    maxBodies: number,
+-    maxPairs: number,
+-    maxPairContactsPerBody: number,
+-    linearThreshold: number,
+-    angularThreshold: number,
+-    sleepTimeThreshold: number,
+-    wakeImpulseThreshold: number,
+-  ) {
+-    const maxPairBodyContacts = maxBodies * maxPairContactsPerBody;
+-    const shader = wgslFn(/* wgsl */`
+-      fn compute(
+-        inverseInertia: ptr<storage, array<vec4f>, read>,
+-        velocities: ptr<storage, array<vec4f>, read_write>,
+-        angularVelocities: ptr<storage, array<vec4f>, read_write>,
+-        sleepState: ptr<storage, array<u32>, read_write>,
+-        pairContacts: ptr<storage, array<vec4f>, read_write>,
+-        pairBodyContactCounts: ptr<storage, array<u32>, read>,
+-        pairBodyContactIndices: ptr<storage, array<u32>, read>,
+-        sleepTimers: ptr<storage, array<f32>, read_write>,
+-        bodyCount: u32,
+-        dt: f32,
+-        linearThreshold: f32,
+-        angularThreshold: f32,
+-        sleepTimeThreshold: f32,
+-        wakeImpulseThreshold: f32,
+-        workgroupId: vec3u,
+-        localId: vec3u,
+-      ) -> void {
+-        let gid = workgroupId.x * ${WORKGROUP_SIZE}u + localId.x;
+-        if (gid >= bodyCount) { return; }
+-
+-        // Static body.
+-        if (inverseInertia[gid].w == 0.0) {
+-          sleepState[gid] = 0u;
+-          sleepTimers[gid] = 0.0;
+-          return;
+-        }
+-
+-        var hasContact = false;
+-        var wakeImpulse = 0.0;
+-
+-        let pairBase = gid * ${maxPairContactsPerBody}u;
+-        let pairContactCount = min(pairBodyContactCounts[gid] & 0xFFFFu, ${maxPairContactsPerBody}u);
+-        for (var k = 0u; k < pairContactCount; k++) {
+-          let p = pairBodyContactIndices[pairBase + k];
+-          if (p >= ${maxPairs}u) {
+-            continue;
+-          }
+-          hasContact = true;
+-          let shadow = pairContacts[p * ${CONTACT_RECORD_VEC4S}u + ${CONTACT_RECORD_SHADOW_OFFSET}u];
+-          wakeImpulse = max(wakeImpulse, length(shadow.xyz));
+-        }
+-
+-        let v = velocities[gid].xyz;
+-        let w = angularVelocities[gid].xyz;
+-        let linThresh2 = linearThreshold * linearThreshold;
+-        let angThresh2 = angularThreshold * angularThreshold;
+-        let sleeping = sleepState[gid] > 0u;
+-
+-        if (sleeping) {
+-          let wakeNow = !hasContact
+-            || wakeImpulse > wakeImpulseThreshold
+-            || dot(v, v) > 4.0 * linThresh2
+-            || dot(w, w) > 4.0 * angThresh2;
+-          if (wakeNow) {
+-            sleepState[gid] = 0u;
+-            sleepTimers[gid] = 0.0;
+-          } else {
+-            velocities[gid] = vec4f(0.0);
+-            angularVelocities[gid] = vec4f(0.0);
+-            sleepTimers[gid] = sleepTimeThreshold;
+-            return;
+-          }
+-        }
+-
+-        let canSleep = hasContact && dot(v, v) < linThresh2 && dot(w, w) < angThresh2;
+-
+-        if (canSleep) {
+-          let t = sleepTimers[gid] + dt;
+-          sleepTimers[gid] = t;
+-          if (t >= sleepTimeThreshold) {
+-            sleepState[gid] = 1u;
+-            velocities[gid] = vec4f(0.0);
+-            angularVelocities[gid] = vec4f(0.0);
+-            sleepTimers[gid] = sleepTimeThreshold;
+-          } else {
+-            sleepState[gid] = 0u;
+-          }
+-        } else {
+-          sleepState[gid] = 0u;
+-          sleepTimers[gid] = 0.0;
+-        }
+-      }
+-    `);
+-
+-    this.kernel = shader({
+-      inverseInertia: storage(inverseInertia, 'vec4f', maxBodies).toReadOnly(),
+-      velocities: storage(velocities, 'vec4f', maxBodies),
+-      angularVelocities: storage(angularVelocities, 'vec4f', maxBodies),
+-      sleepState: storage(sleepState, 'uint', maxBodies),
+-      pairContacts: storage(pairContacts, 'vec4f', maxPairs * CONTACT_RECORD_VEC4S),
+-      pairBodyContactCounts: storage(pairBodyContactCounts, 'uint', maxBodies).toReadOnly(),
+-      pairBodyContactIndices: storage(pairBodyContactIndices, 'uint', maxPairBodyContacts).toReadOnly(),
+-      sleepTimers: storage(sleepTimers, 'float', maxBodies),
+-      bodyCount: uniform(0),
+-      dt: uniform(1 / 60 / 4),
+-      linearThreshold: uniform(linearThreshold),
+-      angularThreshold: uniform(angularThreshold),
+-      sleepTimeThreshold: uniform(sleepTimeThreshold),
+-      wakeImpulseThreshold: uniform(wakeImpulseThreshold),
+-      workgroupId,
+-      localId,
+-    }).computeKernel([WORKGROUP_SIZE, 1, 1]).setName('Physics Sleep');
+-  }
+-
+-  dispatch(renderer: any, bodyCount: number, dt: number): void {
+-    this.kernel.computeNode.parameters.bodyCount.value = bodyCount;
+-    this.kernel.computeNode.parameters.dt.value = dt;
+-    if (bodyCount > 0) {
+-      const workgroups = Math.ceil(bodyCount / WORKGROUP_SIZE);
+-      renderer.compute(this.kernel, [workgroups, 1, 1]);
+-    }
+-  }
+-}
+diff --git a/src/physics/types.ts b/src/physics/types.ts
+index 1d3bb43..f43e09f 100644
+--- a/src/physics/types.ts
++++ b/src/physics/types.ts
+@@ -42,11 +42,6 @@ export interface PhysicsConfig {
+   bvhBuildOnce?: boolean;
+   bvhRebuildIntervalFrames?: number;
+   bvhWaitForGpuCompletion?: boolean;
+-  enableSleep?: boolean;
+-  sleepLinearThreshold?: number;
+-  sleepAngularThreshold?: number;
+-  sleepTimeThreshold?: number;
+-  sleepWakeImpulseThreshold?: number;
+ }
+ 
+ type CommonRigidBodyDesc = {
+@@ -54,7 +49,6 @@ type CommonRigidBodyDesc = {
+   quaternion?: [number, number, number, number];
+   linearVelocity?: [number, number, number];
+   angularVelocity?: [number, number, number];
+-  startSleeping?: boolean;
+   lockRotation?: boolean;
+   mass: number; // 0 = static
+   friction?: number; // default 1.0; pair friction mixes as sqrt(fA * fB)
+diff --git a/src/scene/boxSpawner.ts b/src/scene/boxSpawner.ts
+index 450c894..cc0666c 100644
+--- a/src/scene/boxSpawner.ts
++++ b/src/scene/boxSpawner.ts
+@@ -72,7 +72,6 @@ export interface SpawnConfig {
+   };
+   randomRotation?: boolean;
+   rotationJitter?: number;
+-  startSleeping?: boolean;
+   emitter?: {
+     enabled?: boolean;
+     rate?: number;
+@@ -170,7 +169,6 @@ export function createBoxSpawner(
+   const pyramidWallBaseCells = Math.floor((pyramidWallLayers * (pyramidWallLayers + 1)) / 2);
+   const defaultRandomRotation = config.randomRotation ?? (layout === 'random');
+   const defaultRotationJitter = Math.max(config.rotationJitter ?? 0.08, 0.0);
+-  const initialSleeping = config.startSleeping ?? false;
+   const initialCount = Math.min(Math.max(config.initialCount ?? count, 0), count);
+ 
+   const emitter: EmitterRuntimeConfig = {
+@@ -223,7 +221,6 @@ export function createBoxSpawner(
+     quaternion: [number, number, number, number],
+     linearVelocity?: [number, number, number],
+     angularVelocity?: [number, number, number],
+-    startSleeping = false,
+   ): boolean => {
+     if (spawnedCount >= count || physics.getBodyCount() >= physics.config.maxBodies) {
+       return false;
+@@ -236,7 +233,6 @@ export function createBoxSpawner(
+       halfExtents: [hx, hy, hz],
+       linearVelocity,
+       angularVelocity,
+-      startSleeping,
+     });
+ 
+     bodyIndexData[spawnedCount * 4 + 0] = bodyIndex;
+@@ -271,7 +267,7 @@ export function createBoxSpawner(
+     return [tmpQuat.x, tmpQuat.y, tmpQuat.z, tmpQuat.w];
+   };
+ 
+-  const spawnOneFromLayout = (startSleeping = false): boolean => {
++  const spawnOneFromLayout = (): boolean => {
+     let x = 0;
+     let y = 0;
+     let z = 0;
+@@ -369,19 +365,19 @@ export function createBoxSpawner(
+     }
+ 
+     const quat = makeSpawnQuaternion(false);
+-    return spawnBody([x, y, z], quat, undefined, undefined, startSleeping);
++    return spawnBody([x, y, z], quat, undefined, undefined);
+   };
+ 
+-  const spawnOneFromEmitter = (startSleeping = false): boolean => {
++  const spawnOneFromEmitter = (): boolean => {
+     const quat = makeSpawnQuaternion(true);
+-    return spawnBody([emitter.x, emitter.y, emitter.z], quat, undefined, undefined, startSleeping);
++    return spawnBody([emitter.x, emitter.y, emitter.z], quat, undefined, undefined);
+   };
+ 
+-  const emitByLayout = (requestedCount = 1, startSleeping = false): number => {
++  const emitByLayout = (requestedCount = 1): number => {
+     const toEmit = Math.max(0, Math.floor(requestedCount));
+     let emitted = 0;
+     for (let i = 0; i < toEmit; i++) {
+-      if (!spawnOneFromLayout(startSleeping)) {
++      if (!spawnOneFromLayout()) {
+         break;
+       }
+       emitted++;
+@@ -389,11 +385,11 @@ export function createBoxSpawner(
+     return emitted;
+   };
+ 
+-  const emitFromEmitter = (requestedCount = 1, startSleeping = false): number => {
++  const emitFromEmitter = (requestedCount = 1): number => {
+     const toEmit = Math.max(0, Math.floor(requestedCount));
+     let emitted = 0;
+     for (let i = 0; i < toEmit; i++) {
+-      if (!spawnOneFromEmitter(startSleeping)) {
++      if (!spawnOneFromEmitter()) {
+         break;
+       }
+       emitted++;
+@@ -402,7 +398,7 @@ export function createBoxSpawner(
+   };
+ 
+   if (initialCount > 0) {
+-    emitByLayout(initialCount, initialSleeping);
++    emitByLayout(initialCount);
+   }
+ 
+   return {
+diff --git a/src/scene/dominoDemo.ts b/src/scene/dominoDemo.ts
+index b7c41b7..78f2ff3 100644
+--- a/src/scene/dominoDemo.ts
++++ b/src/scene/dominoDemo.ts
+@@ -23,7 +23,6 @@ type DominoPlacement = {
+   variant: DominoVariantKey;
+   halfExtents?: [number, number, number];
+   color: number;
+-  startSleeping: boolean;
+ };
+ 
+ type BlockColorContext = {
+@@ -119,7 +118,6 @@ type TechniqueModulePlacementOptions = {
+   rotation?: number;
+   scale?: number | Vec2;
+   variant: DominoVariantKey;
+-  startSleeping?: boolean;
+   colorer: (t: number) => number;
+   blockColor?: (context: BlockColorContext) => number;
+   entry?: { side: BoundarySide; groups: number; offset?: number };
+@@ -538,7 +536,6 @@ function placeDominoesAlongPolyline(
+   variant: DominoVariantKey,
+   color: number | ((index: number) => number),
+   target: DominoPlacement[],
+-  startSleeping = true,
+ ): DominoPlacement[] {
+   if (points.length < 2) return [];
+ 
+@@ -571,7 +568,6 @@ function placeDominoesAlongPolyline(
+         quaternion: [TEMP_QUATERNION.x, TEMP_QUATERNION.y, TEMP_QUATERNION.z, TEMP_QUATERNION.w],
+         variant,
+         color: typeof color === 'function' ? color(placementIndex) : color,
+-        startSleeping,
+       });
+       distanceAlong += variantSpec.spacing;
+     }
+@@ -606,7 +602,6 @@ function addFieldMask(
+   contains: (point: Vec2) => boolean,
+   color: number | ((index: number) => number),
+   target: DominoPlacement[],
+-  startSleeping = true,
+ ): DominoPlacement[] {
+   const placements: DominoPlacement[] = [];
+   const spec = DOMINO_VARIANTS[variant];
+@@ -628,7 +623,6 @@ function addFieldMask(
+         quaternion: [TEMP_QUATERNION.x, TEMP_QUATERNION.y, TEMP_QUATERNION.z, TEMP_QUATERNION.w],
+         variant,
+         color: typeof color === 'function' ? color(placementIndex) : color,
+-        startSleeping,
+       });
+     }
+     row++;
+@@ -643,7 +637,6 @@ function fillTriangleField(
+   variant: DominoVariantKey,
+   color: number | ((index: number) => number),
+   target: DominoPlacement[],
+-  startSleeping = true,
+ ): DominoPlacement[] {
+   const minX = Math.min(triangle[0].x, triangle[1].x, triangle[2].x);
+   const maxX = Math.max(triangle[0].x, triangle[1].x, triangle[2].x);
+@@ -656,7 +649,6 @@ function fillTriangleField(
+     (point) => pointInTriangle(point, triangle),
+     color,
+     target,
+-    startSleeping,
+   );
+ }
+ 
+@@ -666,7 +658,6 @@ function fillStrokeField(
+   variant: DominoVariantKey,
+   color: number | ((index: number) => number),
+   target: DominoPlacement[],
+-  startSleeping = true,
+ ): DominoPlacement[] {
+   const bounds = getPathBounds(path);
+   return addFieldMask(
+@@ -688,7 +679,6 @@ function fillStrokeField(
+     },
+     color,
+     target,
+-    startSleeping,
+   );
+ }
+ 
+@@ -902,7 +892,6 @@ function stampTechniqueModule(
+   const module = TECHNIQUE_MODULES[slug];
+   const scale = options.scale ?? 1.0;
+   const rotation = options.rotation ?? 0.0;
+-  const startSleeping = options.startSleeping ?? true;
+ 
+   for (let i = 0; i < module.blocks.length; i++) {
+     const block = module.blocks[i];
+@@ -918,7 +907,6 @@ function stampTechniqueModule(
+         : options.blockColor
+           ? options.blockColor({ block, module, index: i, normalizedT })
+           : options.colorer(normalizedT),
+-      startSleeping,
+     });
+   }
+ 
+@@ -961,7 +949,6 @@ function connectAnchors(
+   color: number | ((index: number) => number),
+   target: DominoPlacement[],
+   bend = 0.0,
+-  startSleeping = true,
+ ): DominoPlacement[] {
+   const lift = DOMINO_VARIANTS[variant].spacing * 2.2;
+   const liftedStart = addVec2(start.position, scaleVec2(start.normal, lift));
+@@ -979,7 +966,7 @@ function connectAnchors(
+   appendPolyline(path, sampleLine(start.position, liftedStart, DOMINO_VARIANTS[variant].spacing * 0.35));
+   appendPolyline(path, sampleQuadraticCurve(liftedStart, control, liftedEnd, DOMINO_VARIANTS[variant].spacing * 0.4));
+   appendPolyline(path, sampleLine(liftedEnd, end.position, DOMINO_VARIANTS[variant].spacing * 0.35));
+-  return placeDominoesAlongPolyline(path, variant, color, target, startSleeping);
++  return placeDominoesAlongPolyline(path, variant, color, target);
+ }
+ 
+ function addStarterStacks(starterPlacements: DominoPlacement[], target: DominoPlacement[]): void {
+@@ -988,17 +975,16 @@ function addStarterStacks(starterPlacements: DominoPlacement[], target: DominoPl
+   const small = DOMINO_VARIANTS.small;
+   for (let i = 5; i < Math.min(110, starterPlacements.length); i += 4) {
+     const base = starterPlacements[i];
+-    target.push({
+-      position: [
+-        base.position[0],
+-        large.halfExtents[1] * 2.0 + standard.halfExtents[1] + 0.004,
+-        base.position[2],
+-      ],
+-      quaternion: base.quaternion,
+-      variant: 'standard',
+-      color: base.color,
+-      startSleeping: true,
+-    });
++      target.push({
++        position: [
++          base.position[0],
++          large.halfExtents[1] * 2.0 + standard.halfExtents[1] + 0.004,
++          base.position[2],
++        ],
++        quaternion: base.quaternion,
++        variant: 'standard',
++        color: base.color,
++      });
+     if (i % 8 === 1) {
+       target.push({
+         position: [
+@@ -1009,7 +995,6 @@ function addStarterStacks(starterPlacements: DominoPlacement[], target: DominoPl
+         quaternion: base.quaternion,
+         variant: 'small',
+         color: base.color,
+-        startSleeping: true,
+       });
+     }
+   }
+@@ -1239,7 +1224,6 @@ function addImportedStructurePlacements(
+       variant: 'standard',
+       halfExtents,
+       color: colorer(t),
+-      startSleeping: true,
+     });
+   }
+ }
+@@ -1319,7 +1303,6 @@ function addManualSpeedWallPlacements(
+       quaternion: [worldQuaternion.x, worldQuaternion.y, worldQuaternion.z, worldQuaternion.w],
+       variant: 'standard',
+       color: colorer(t),
+-      startSleeping: true,
+     });
+   }
+ }
+@@ -1377,7 +1360,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: rootRotation,
+     scale: rootScale,
+     variant: 'standard',
+-    startSleeping: true,
+     colorer: rootColor,
+   });
+ 
+@@ -1401,7 +1383,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: starterLineRotation,
+     scale: starterLineScale,
+     variant: 'large',
+-    startSleeping: false,
+     colorer: starterColor,
+   });
+   const starterFar = getStampedConnector('straight-line', 'east', starterOrigin, starterLineRotation, starterLineScale);
+@@ -1410,7 +1391,7 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     starterFar.position,
+     0.07,
+   );
+-  const starterPlacements = placeDominoesAlongPolyline(starterPath, 'large', starterColor, placements, false);
++  const starterPlacements = placeDominoesAlongPolyline(starterPath, 'large', starterColor, placements);
+   addStarterStacks(starterPlacements, placements);
+ 
+   const westLineScale = 1.28;
+@@ -1427,7 +1408,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: westLineRotation,
+     scale: westLineScale,
+     variant: 'standard',
+-    startSleeping: true,
+     colorer: lineColor,
+   });
+   const westLineFar = getStampedConnector('straight-line', 'west', westLineOrigin, westLineRotation, westLineScale);
+@@ -1446,7 +1426,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: eastLineRotation,
+     scale: eastLineScale,
+     variant: 'standard',
+-    startSleeping: true,
+     colorer: lineColor,
+   });
+   const eastLineFar = getStampedConnector('straight-line', 'east', eastLineOrigin, eastLineRotation, eastLineScale);
+@@ -1465,7 +1444,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: southLineRotation,
+     scale: southLineScale,
+     variant: 'standard',
+-    startSleeping: true,
+     colorer: lineColor,
+   });
+   const southLineFar = getStampedConnector('straight-line', 'west', southLineOrigin, southLineRotation, southLineScale);
+@@ -1503,7 +1481,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: southSplitRotation,
+     scale: southSplitScale,
+     variant: 'standard',
+-    startSleeping: true,
+     colorer: lineColor,
+   });
+   const southSplitConnectorsBySide = {
+@@ -1534,7 +1511,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: westSpiralRotation,
+     scale: westSpiralScale,
+     variant: 'small',
+-    startSleeping: true,
+     colorer: spiralLeftColor,
+   });
+ 
+@@ -1552,7 +1528,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: eastSpiralRotation,
+     scale: eastSpiralScale,
+     variant: 'small',
+-    startSleeping: true,
+     colorer: spiralRightColor,
+   });
+ 
+@@ -1570,7 +1545,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: southBranchSpiralRotation,
+     scale: southBranchSpiralScale,
+     variant: 'small',
+-    startSleeping: true,
+     colorer: makeHueRamp(0.28, 0.40, 0.76, 0.58),
+   });
+ 
+@@ -1588,7 +1562,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: logoTriangleRotation,
+     scale: logoTriangleScale,
+     variant: 'standard',
+-    startSleeping: true,
+     colorer: () => DOMINO_FIELD_GRAY,
+     blockColor: makeTriangleTechniqueLogoColorer(24, 0.44),
+   });
+@@ -1607,7 +1580,6 @@ function buildDominoPlacements(variant: DominoSceneVariant): DominoPlacement[] {
+     rotation: southFreeSpiralRotation,
+     scale: southFreeSpiralScale,
+     variant: 'small',
+-    startSleeping: true,
+     colorer: makeHueRamp(0.72, 0.84, 0.78, 0.60),
+   });
+ 
+@@ -1710,7 +1682,6 @@ function buildDominoScene(
+       quaternion: placement.quaternion,
+       mass: variantDef.mass * (volume / standardVolume),
+       friction: variantDef.friction,
+-      startSleeping: placement.startSleeping,
+     });
+     visualsByKey.get(placementKey(placement))?.addBody(body);
+   }
