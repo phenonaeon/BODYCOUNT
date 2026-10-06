@@ -2053,6 +2053,40 @@ ${inertiaSetup}
             A[4][4] += jointGeomDiag.y;
             A[5][5] += jointGeomDiag.z;
 
+            // D-019 swing/twist soft stops. The deviation from the rest relation is
+            // decomposed about body B's local Y (limb) axis; beyond the limit a
+            // one-sided penalty pushes back along the violated direction.
+            let limitTwist = loadJointLimitTwist(jointRecords, jointIndex);
+            if (jointType == JOINT_TYPE_SPHERICAL && limitTwist.w > 0.5) {
+              let limitSwing = loadJointLimitSwing(jointRecords, jointIndex);
+              let kLimit = limitTwist.z;
+              let rest = normalize(loadJointRestRelativeRotation(jointRecords, jointIndex));
+              var deviation = qmul(qconj(rest), qmul(qconj(currentQA), currentQB));
+              if (deviation.w < 0.0) { deviation = -deviation; }
+              let twistLen = length(vec2f(deviation.y, deviation.w));
+              let twistQ = select(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0, deviation.y, 0.0, deviation.w) / twistLen, twistLen > 1e-6);
+              let swingQ = qmul(deviation, qconj(twistQ));
+              let swingSin = length(swingQ.xyz);
+              let swingAngle = 2.0 * atan2(swingSin, swingQ.w);
+              let swingAxis = select(vec3f(0.0), swingQ.xyz / swingSin, swingSin > 1e-6);
+              let swingOffset = vec2f(swingAxis.x, swingAxis.z) * swingAngle - limitSwing.xy;
+              let swingNorm = length(swingOffset / max(limitSwing.zw, vec2f(1e-3)));
+              let limitSign = select(-1.0, 1.0, isJointB);
+              if (swingNorm > 1.0) {
+                let offsetLen = max(length(swingOffset), 1e-6);
+                let excess = offsetLen * (1.0 - 1.0 / swingNorm);
+                let dir = swingOffset / offsetLen;
+                let g = qrot(currentQB, vec3f(dir.x, 0.0, dir.y)) * (limitSign * torqueArm);
+                addScalarConstraint(&A, &b, array<f32, 6>(0.0, 0.0, 0.0, g.x, g.y, g.z), kLimit, kLimit * excess * torqueArm);
+              }
+              let twistOffset = 2.0 * atan2(twistQ.y, twistQ.w) - limitTwist.x;
+              let twistExcess = abs(twistOffset) - max(limitTwist.y, 1e-3);
+              if (twistExcess > 0.0) {
+                let axis = qrot(currentQB, vec3f(0.0, 1.0, 0.0)) * (sign(twistOffset) * limitSign * torqueArm);
+                addScalarConstraint(&A, &b, array<f32, 6>(0.0, 0.0, 0.0, axis.x, axis.y, axis.z), kLimit, kLimit * twistExcess * torqueArm);
+              }
+            }
+
             if (jointType == JOINT_TYPE_FIXED && stiffness.y > 0.0) {
               let rigidAngular = !isFiniteF32(stiffness.y);
               let angularConstraint = jointFixedAngularConstraint(jointBodyA, currentQA, currentQB, torqueArm) - select(vec3f(0.0), c0Ang * regularizationAlpha, rigidAngular);

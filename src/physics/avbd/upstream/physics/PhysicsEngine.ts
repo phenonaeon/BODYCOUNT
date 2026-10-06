@@ -1,5 +1,6 @@
 import { StorageBufferAttribute } from 'three/webgpu';
 import type {
+  JointLimits,
   AvbdBodySolveMode,
   JointDesc,
   PhysicsConfig,
@@ -39,6 +40,7 @@ import {
   JOINT_RECORD_PENALTY_ANG_OFFSET,
   JOINT_RECORD_PENALTY_LIN_OFFSET,
   JOINT_RECORD_REST_RELATIVE_ROTATION_OFFSET,
+  JOINT_RECORD_LIMIT_SWING_OFFSET,
   JOINT_RECORD_STIFFNESS_OFFSET,
   JOINT_RECORD_VEC4S,
   jointRecordVec4FloatIndex,
@@ -178,6 +180,9 @@ function decodePairContactViews(pairContactsRaw: ArrayBuffer, maxPairContacts: n
     pairContactWords,
   };
 }
+
+/** D-019 soft-stop stiffness; scaled by the joint torque arm like other angular rows. */
+const DEFAULT_JOINT_LIMIT_STIFFNESS = 400;
 
 export type DebugContactPoint = {
   x: number;
@@ -803,6 +808,14 @@ export class PhysicsEngine {
     this.jointRecordsData[restBase + 2] = restRelative[2];
     this.jointRecordsData[restBase + 3] = restRelative[3];
 
+    const limitSwingBase = jointRecordVec4FloatIndex(jointIndex, JOINT_RECORD_LIMIT_SWING_OFFSET);
+    const limits = type === 0 ? desc.limits : undefined;
+    // LIMIT_SWING and LIMIT_TWIST are adjacent vec4s.
+    this.jointRecordsData.set(limits ? [
+      limits.swingCenter?.[0] ?? 0, limits.swingCenter?.[1] ?? 0, limits.swingHalf[0], limits.swingHalf[1],
+      limits.twistCenter ?? 0, limits.twistHalf, limits.stiffness ?? DEFAULT_JOINT_LIMIT_STIFFNESS, 1,
+    ] : [0, 0, 0, 0, 0, 0, 0, 0], limitSwingBase);
+
     const stiffnessBase = jointRecordVec4FloatIndex(jointIndex, JOINT_RECORD_STIFFNESS_OFFSET);
     this.jointRecordsData[stiffnessBase + 0] = stiffness;
     this.jointRecordsData[stiffnessBase + 1] = type === 1 ? stiffness : 0.0;
@@ -965,6 +978,7 @@ export class PhysicsEngine {
     anchorB: [number, number, number],
     stiffness = 1.0e6,
     disableCollision = true,
+    limits?: JointLimits,
   ): number {
     return this.appendJoint({
       type: 'spherical',
@@ -974,6 +988,7 @@ export class PhysicsEngine {
       anchorB,
       stiffness,
       disableCollision,
+      limits,
     });
   }
 
@@ -1741,6 +1756,12 @@ export class PhysicsEngine {
       flags[i] = (raw[(i * SLEEP_VEC4S_PER_BODY + SLEEP_STATE_OFFSET) * 4 + 1] ?? 0) > 0.5 ? 1 : 0;
     }
     return flags;
+  }
+
+  /** Raw sleep buffer (gpu/sleep.ts layout, 12 floats per body). Diagnostics only. */
+  async readSleepDataAsync(renderer: any): Promise<Float32Array | null> {
+    if (!this.initialized) return null;
+    return new Float32Array(await renderer.getArrayBufferAsync(this.sleepAttr));
   }
 
   /** Re-anchor a body at its current CPU-side pose and wake it. */

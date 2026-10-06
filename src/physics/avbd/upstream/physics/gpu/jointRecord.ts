@@ -11,7 +11,12 @@ export const JOINT_RECORD_LAMBDA_LIN_OFFSET = 7;
 export const JOINT_RECORD_LAMBDA_ANG_OFFSET = 8;
 export const JOINT_RECORD_PENALTY_LIN_OFFSET = 9;
 export const JOINT_RECORD_PENALTY_ANG_OFFSET = 10;
-export const JOINT_RECORD_VEC4S = 11;
+// BODYCOUNT D-019 swing/twist limits (spherical joints only):
+//   LIMIT_SWING = (centerU, centerV, halfU, halfV) radians, in body B's rest-local X/Z
+//   LIMIT_TWIST = (center, half, stiffness, enabled) about body B's local Y (the limb axis)
+export const JOINT_RECORD_LIMIT_SWING_OFFSET = 11;
+export const JOINT_RECORD_LIMIT_TWIST_OFFSET = 12;
+export const JOINT_RECORD_VEC4S = 13;
 export const JOINT_RECORD_FLOATS = JOINT_RECORD_VEC4S * 4;
 
 export const jointRecordHelpers = wgsl(/* wgsl */`
@@ -26,6 +31,8 @@ export const jointRecordHelpers = wgsl(/* wgsl */`
       const JOINT_RECORD_LAMBDA_ANG_OFFSET: u32 = ${JOINT_RECORD_LAMBDA_ANG_OFFSET}u;
       const JOINT_RECORD_PENALTY_LIN_OFFSET: u32 = ${JOINT_RECORD_PENALTY_LIN_OFFSET}u;
       const JOINT_RECORD_PENALTY_ANG_OFFSET: u32 = ${JOINT_RECORD_PENALTY_ANG_OFFSET}u;
+      const JOINT_RECORD_LIMIT_SWING_OFFSET: u32 = ${JOINT_RECORD_LIMIT_SWING_OFFSET}u;
+      const JOINT_RECORD_LIMIT_TWIST_OFFSET: u32 = ${JOINT_RECORD_LIMIT_TWIST_OFFSET}u;
       const JOINT_RECORD_VEC4S: u32 = ${JOINT_RECORD_VEC4S}u;
 
       fn jointRecordBase(jointIndex: u32) -> u32 {
@@ -165,6 +172,14 @@ export const jointRecordHelpers = wgsl(/* wgsl */`
         value: vec4f,
       ) {
         jointRecords[jointRecordBase(jointIndex) + JOINT_RECORD_PENALTY_ANG_OFFSET] = value;
+      }
+
+      fn loadJointLimitSwing(jointRecords: ptr<storage, array<vec4f>, read_write>, jointIndex: u32) -> vec4f {
+        return jointRecords[jointRecordBase(jointIndex) + JOINT_RECORD_LIMIT_SWING_OFFSET];
+      }
+
+      fn loadJointLimitTwist(jointRecords: ptr<storage, array<vec4f>, read_write>, jointIndex: u32) -> vec4f {
+        return jointRecords[jointRecordBase(jointIndex) + JOINT_RECORD_LIMIT_TWIST_OFFSET];
       }
 `);
 

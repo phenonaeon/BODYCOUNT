@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial, WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { PileSolver, createRagdollFactory, requestSolverDevice, type RigidBodyReadbackState } from '../../physics/avbd/solver';
+import { D019_RAGDOLL_LIMITS, PileSolver, createRagdollFactory, requestSolverDevice, type RigidBodyReadbackState } from '../../physics/avbd/solver';
 
 const COLLISION_GROUP_WORLD = 0x01;
 const COLLISION_GROUP_RAGDOLL = 0x04;
@@ -76,6 +76,8 @@ interface GateDriver {
   step: (n: number) => Promise<Snapshot>;
   /** Steps inside a WebGPU validation scope; resolves to the first error message, or null. */
   stepChecked: (n: number) => Promise<string | null>;
+  /** Island-sleep internals: why bodies are (not) falling asleep. */
+  sleepStats: () => Promise<Record<string, unknown> | null>;
   poke: () => Promise<void>;
   drop: () => void;
   state: () => Snapshot & { verdicts: Verdicts; ragdolls: number };
@@ -140,7 +142,8 @@ async function main(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const sleepOn = params.get('sleep') !== '0';
   const solver = new PileSolver(device, { maxBodies: MAX_BODIES, sleep: sleepOn });
-  console.info(`[GATE] island sleep ${sleepOn ? 'ON' : 'OFF'}`);
+  const limitsOn = params.get('limits') !== '0';
+  console.info(`[GATE] island sleep ${sleepOn ? 'ON' : 'OFF'}, D-019 joint limits ${limitsOn ? 'ON' : 'OFF'}`);
   // Static ground slab; its top face sits at y = 0 under the visual plane.
   solver.addBody({
     position: [0, -1, 0],
@@ -159,6 +162,7 @@ async function main(): Promise<void> {
     colorBucketCount: 24,
     scale: 1.0,
     defaultPose: 'standing',
+    ...(limitsOn ? { jointLimits: D019_RAGDOLL_LIMITS } : {}),
   });
 
   let ragdollsSpawned = 0;
@@ -417,6 +421,35 @@ async function main(): Promise<void> {
       for (let i = 0; i < n; i++) stepSim();
       const err = await device.popErrorScope();
       return err ? err.message : null;
+    },
+    sleepStats: async () => {
+      const states = await readStates();
+      const raw = await solver.readSleepData(renderer);
+      if (!states || !raw) return null;
+      const dyn = states.filter((st) => st.inverseMass > 0);
+      const quietBuckets = [0, 0.05, 0.1, 0.25, 0.5];
+      const quietHist = quietBuckets.map(() => 0);
+      const driftBuckets = [0, 0.005, 0.01, 0.02, 0.05];
+      const driftHist = driftBuckets.map(() => 0);
+      let waking = 0;
+      let asleep = 0;
+      for (const st of dyn) {
+        const o = st.body * 12;
+        const quiet = raw[o + 3] ?? 0;
+        const drift = Math.hypot(st.position[0] - (raw[o] ?? 0), st.position[1] - (raw[o + 1] ?? 0), st.position[2] - (raw[o + 2] ?? 0));
+        if ((raw[o + 8] ?? 0) > 0) waking++;
+        if ((raw[o + 9] ?? 0) > 0.5) asleep++;
+        quietHist[quietBuckets.filter((b) => quiet >= b).length - 1]! += 1;
+        driftHist[driftBuckets.filter((b) => drift >= b).length - 1]! += 1;
+      }
+      const label = (bs: number[]) => bs.map((b, i) => `>=${b}${i === bs.length - 1 ? '' : `<${bs[i + 1]}`}`);
+      return {
+        bodies: dyn.length,
+        asleep,
+        wakeLevelAboveZero: waking,
+        quietSeconds: Object.fromEntries(label(quietBuckets).map((l, i) => [l, quietHist[i]])),
+        driftFromAnchorM: Object.fromEntries(label(driftBuckets).map((l, i) => [l, driftHist[i]])),
+      };
     },
     poke,
     drop,

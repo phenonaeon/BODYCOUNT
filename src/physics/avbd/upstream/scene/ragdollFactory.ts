@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PhysicsEngine } from '../physics/PhysicsEngine';
 import { AVBD_FRICTION_STATIC } from '../physics/avbdParams';
+import type { JointLimits } from '../physics/types';
 import {
   createTrackedBodyVisualSet,
   type TrackedBodyVisualSet,
@@ -50,6 +51,8 @@ export function createRagdollFactory(args: {
   colorBucketCount?: number;
   scale?: number;
   defaultPose?: RagdollPose;
+  /** BODYCOUNT D-019: per-joint swing/twist soft stops. Omit for free spherical joints. */
+  jointLimits?: { shoulder: JointLimits; elbow: JointLimits; hip: JointLimits; knee: JointLimits };
 }): RagdollFactory {
   const {
     scene,
@@ -60,6 +63,7 @@ export function createRagdollFactory(args: {
     colorBucketCount = 20,
     scale = 1.0,
     defaultPose = 'standing',
+    jointLimits,
   } = args;
   const scaleVec3 = (value: [number, number, number]): [number, number, number] => [
     value[0] * scale,
@@ -495,6 +499,7 @@ export function createRagdollFactory(args: {
         [0.0, armHalfExtents[1], 0.0],
         Number.POSITIVE_INFINITY,
         true,
+        jointLimits?.shoulder,
       );
       physics.addSphericalJoint(
         trunk,
@@ -503,6 +508,7 @@ export function createRagdollFactory(args: {
         [0.0, armHalfExtents[1], 0.0],
         Number.POSITIVE_INFINITY,
         true,
+        jointLimits?.shoulder,
       );
       physics.addSphericalJoint(
         leftUpperArm,
@@ -511,6 +517,7 @@ export function createRagdollFactory(args: {
         [0.0, armHalfExtents[1], 0.0],
         Number.POSITIVE_INFINITY,
         true,
+        jointLimits?.elbow,
       );
       physics.addSphericalJoint(
         rightUpperArm,
@@ -519,6 +526,7 @@ export function createRagdollFactory(args: {
         [0.0, armHalfExtents[1], 0.0],
         Number.POSITIVE_INFINITY,
         true,
+        jointLimits?.elbow,
       );
       physics.addSphericalJoint(
         trunk,
@@ -527,6 +535,7 @@ export function createRagdollFactory(args: {
         [0.0, legHalfExtents[1], 0.0],
         Number.POSITIVE_INFINITY,
         true,
+        jointLimits?.hip,
       );
       physics.addSphericalJoint(
         trunk,
@@ -535,6 +544,7 @@ export function createRagdollFactory(args: {
         [0.0, legHalfExtents[1], 0.0],
         Number.POSITIVE_INFINITY,
         true,
+        jointLimits?.hip,
       );
       physics.addSphericalJoint(
         leftUpperLeg,
@@ -543,6 +553,7 @@ export function createRagdollFactory(args: {
         [0.0, legHalfExtents[1], 0.0],
         Number.POSITIVE_INFINITY,
         true,
+        jointLimits?.knee,
       );
       physics.addSphericalJoint(
         rightUpperLeg,
@@ -551,6 +562,7 @@ export function createRagdollFactory(args: {
         [0.0, legHalfExtents[1], 0.0],
         Number.POSITIVE_INFINITY,
         true,
+        jointLimits?.knee,
       );
 
       return [

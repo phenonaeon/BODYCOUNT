@@ -12,6 +12,8 @@ export type Quat = [number, number, number, number];
 export type { RigidBodyDesc, RigidBodyReadbackState, PhysicsStats };
 /** Gray-box 10-part box/sphere ragdolls until the M2 hero body model lands. */
 export { createRagdollFactory } from './upstream/scene/ragdollFactory';
+export { D019_RAGDOLL_LIMITS, UNCANNY_EXCESS, type RagdollJointLimits } from './ragdollLimits';
+export type { JointLimits } from './upstream/physics/types';
 
 /**
  * Pile defaults. The first three are D-014 gate findings: the upstream
@@ -177,6 +179,11 @@ export class PileSolver {
   /** Per-body asleep flags (1 = asleep) from a GPU readback. Instrumentation only. */
   readSleepFlags(renderer: WebGPURenderer): Promise<Uint8Array | null> {
     return this.engine.readSleepFlagsAsync(renderer);
+  }
+
+  /** Raw sleep buffer, 12 floats per body: anchor xyz + quiet time, anchor quat, wake + asleep. */
+  readSleepData(renderer: WebGPURenderer): Promise<Float32Array | null> {
+    return this.engine.readSleepDataAsync(renderer);
   }
 
   tune(t: SolverTuning): Required<SolverTuning> {

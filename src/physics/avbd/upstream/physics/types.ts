@@ -77,6 +77,20 @@ export type RigidBodyDesc =
   | BoxBodyDesc
   | SphereBodyDesc;
 
+/**
+ * BODYCOUNT D-019 joint limits, in radians, relative to the rest pose at joint
+ * creation. Swing is measured in body B's local X (u) and Z (v) about its
+ * local Y limb axis; twist is rotation about that axis. Beyond the limit a
+ * one-sided penalty of `stiffness` pushes back (a soft stop, not a wall).
+ */
+export interface JointLimits {
+  swingCenter?: [number, number] | undefined;
+  swingHalf: [number, number];
+  twistCenter?: number | undefined;
+  twistHalf: number;
+  stiffness?: number | undefined;
+}
+
 export interface JointDesc {
   type: JointType;
   bodyA: number | null; // null = anchored to world-space anchorA
@@ -85,6 +99,7 @@ export interface JointDesc {
   anchorB: [number, number, number];
   stiffness?: number;
   disableCollision?: boolean;
+  limits?: JointLimits | undefined;
 }
 
 export interface PhysicsStats {
