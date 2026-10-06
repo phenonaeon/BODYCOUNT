@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import {
   MeshBasicNodeMaterial,
   MeshStandardNodeMaterial,
+  type Node,
+  type NodeMaterial,
 } from 'three/webgpu';
 import {
   instancedBufferAttribute,
@@ -9,6 +11,7 @@ import {
   positionLocal,
   storage,
   transformNormalToView,
+  float,
   uint,
   varying,
 } from 'three/tsl';
@@ -34,6 +37,10 @@ export function createTrackedBodyVisualSet(
     showOutline?: boolean;
     castShadow?: boolean;
     receiveShadow?: boolean;
+    /** BODYCOUNT: replaces the default standard material (colour is the caller's job). */
+    material?: NodeMaterial;
+    /** BODYCOUNT: called once the per-instance body index node exists (e.g. to set an ink ID). */
+    onBind?: (material: NodeMaterial, bodyIndex: Node<'float'>) => void;
   },
 ): TrackedBodyVisualSet {
   const { capacity } = options;
@@ -49,10 +56,13 @@ export function createTrackedBodyVisualSet(
       (options.halfExtents?.[2] ?? 0.5) * 2.0,
     );
 
-  const material = new MeshStandardNodeMaterial();
-  material.color.setHex(options.color);
-  material.roughness = options.roughness ?? 0.65;
-  material.metalness = options.metalness ?? 0.06;
+  const material = options.material ?? (() => {
+    const standard = new MeshStandardNodeMaterial();
+    standard.color.setHex(options.color);
+    standard.roughness = options.roughness ?? 0.65;
+    standard.metalness = options.metalness ?? 0.06;
+    return standard;
+  })();
 
   const instancedMesh = new THREE.InstancedMesh(geometry, material, capacity);
   instancedMesh.castShadow = castShadow;
@@ -120,6 +130,7 @@ export function createTrackedBodyVisualSet(
         transformNormalToView(rotateByQuat(normalLocal)).normalize(),
         'vTrackedBodyNormalView',
       );
+      options.onBind?.(material, float(bodyIdx));
       material.needsUpdate = true;
 
       if (showOutline) {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { PhysicsEngine } from '../physics/PhysicsEngine';
 import { AVBD_FRICTION_STATIC } from '../physics/avbdParams';
 import type { JointLimits } from '../physics/types';
+import type { Node, NodeMaterial } from 'three/webgpu';
 import {
   createTrackedBodyVisualSet,
   type TrackedBodyVisualSet,
@@ -53,6 +54,13 @@ export function createRagdollFactory(args: {
   defaultPose?: RagdollPose;
   /** BODYCOUNT D-019: per-joint swing/twist soft stops. Omit for free spherical joints. */
   jointLimits?: { shoulder: JointLimits; elbow: JointLimits; hip: JointLimits; knee: JointLimits };
+  /** BODYCOUNT: bucket colours instead of the rainbow; cycled. */
+  palette?: number[];
+  /** BODYCOUNT: material per bucket and colour (e.g. toon); default is upstream's standard. */
+  materialFactory?: (color: number) => NodeMaterial;
+  /** BODYCOUNT: wired into every visual set (e.g. per-ragdoll ink IDs). */
+  onBind?: (material: NodeMaterial, bodyIndex: Node<'float'>) => void;
+  showOutline?: boolean;
 }): RagdollFactory {
   const {
     scene,
@@ -64,6 +72,10 @@ export function createRagdollFactory(args: {
     scale = 1.0,
     defaultPose = 'standing',
     jointLimits,
+    palette,
+    materialFactory,
+    onBind,
+    showOutline,
   } = args;
   const scaleVec3 = (value: [number, number, number]): [number, number, number] => [
     value[0] * scale,
@@ -83,15 +95,22 @@ export function createRagdollFactory(args: {
 
   for (let bucketIndex = 0; bucketIndex < ragdollVisualBucketCount; bucketIndex++) {
     const bucketCount = bucketRagdollCount(bucketIndex, ragdollVisualBucketCount, totalRagdolls);
-    const paletteColor = new THREE.Color().setHSL(
+    const paletteColor = palette?.[bucketIndex % palette.length] ?? new THREE.Color().setHSL(
       ((bucketIndex / Math.max(1, ragdollVisualBucketCount)) * 0.86 + 0.02) % 1.0,
       0.68,
       0.58,
     ).getHex();
+    const extras = {
+      ...(onBind ? { onBind } : {}),
+      ...(showOutline !== undefined ? { showOutline } : {}),
+    };
+    const own = () => (materialFactory ? { material: materialFactory(paletteColor) } : {});
     const trunkVisuals = createTrackedBodyVisualSet(scene, physics, {
       capacity: bucketCount,
       halfExtents: trunkHalfExtents,
       color: paletteColor,
+      ...extras,
+      ...own(),
       roughness: 0.8,
       metalness: 0.04,
     });
@@ -99,6 +118,8 @@ export function createRagdollFactory(args: {
       capacity: bucketCount * 4,
       halfExtents: armHalfExtents,
       color: paletteColor,
+      ...extras,
+      ...own(),
       roughness: 0.78,
       metalness: 0.04,
     });
@@ -106,6 +127,8 @@ export function createRagdollFactory(args: {
       capacity: bucketCount * 4,
       halfExtents: legHalfExtents,
       color: paletteColor,
+      ...extras,
+      ...own(),
       roughness: 0.78,
       metalness: 0.04,
     });
@@ -113,6 +136,8 @@ export function createRagdollFactory(args: {
       capacity: bucketCount,
       geometry: ragdollHeadGeometry,
       color: paletteColor,
+      ...extras,
+      ...own(),
       roughness: 0.74,
       metalness: 0.03,
     });

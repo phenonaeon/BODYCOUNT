@@ -11,6 +11,7 @@ import { WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createInkPipeline, setInkId, type InkView } from '../../render/ink';
 import { createToonMaterial, createToonRamp } from '../../render/toon';
+import { syncViewport } from '../../render/viewport';
 
 declare global {
   interface Window {
@@ -47,9 +48,10 @@ async function main(): Promise<void> {
 
   const ramp = createToonRamp();
   // One ink ID per person/thing: the figure's parts share one (no joint seams).
+  // ID 1 is the hero figure: black lines. Everything else gets pile ink.
   const mat = (c: number, inkId: number) => {
     const m = createToonMaterial(c, ramp);
-    setInkId(m, inkId);
+    setInkId(m, inkId, { hero: inkId === 1 });
     return m;
   };
   const box = (w: number, h: number, d: number, c: number, inkId: number) =>
@@ -100,14 +102,10 @@ async function main(): Promise<void> {
     const view = views[e.code];
     if (view) ink.setView(view);
   });
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
 
   window.__ink = { setView: ink.setView, ready: false };
   void renderer.setAnimationLoop(() => {
+    syncViewport(renderer, camera);
     orbit.update();
     ink.render();
     if (window.__ink) window.__ink.ready = true;

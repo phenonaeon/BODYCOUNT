@@ -47,6 +47,14 @@ export interface InkOptions {
   /** View distance (m) beyond which lines start thinning toward `minWidth`. */
   fullWidthDistance?: number;
   minWidth?: number;
+  /**
+   * Pile lines are a darkened, desaturated version of the fill they sit on,
+   * not black: 0 = fill colour, 1 = near-black (style: black for heroes,
+   * dark desat for the pile). Heroes (setInkId hero flag) always get `color`.
+   */
+  pileInkDarkness?: number;
+  /** Line strength at extreme distance, as a fraction of full (pile lines only). */
+  farStrength?: number;
 }
 
 export type InkView = 'final' | 'normal' | 'depth' | 'edges' | 'id';
@@ -55,15 +63,16 @@ export type InkView = 'final' | 'normal' | 'depth' | 'edges' | 'id';
  * Half-float targets hold integers exactly only up to 2048, so the ID is split
  * across two channels (low 10 bits, high bits). 0 is reserved for background.
  */
-const encodeInkId = (id: Node<'float'>): Node<'vec4'> => vec4(mod(id, 1024), floor(id.div(1024)), 0, 1);
+const encodeInkId = (id: Node<'float'>, hero: boolean): Node<'vec4'> =>
+  vec4(mod(id, 1024), floor(id.div(1024)), hero ? 1 : 0, 1);
 
 /**
  * Tags everything drawn with `material` with an ink ID. Neighbouring pixels
  * with different IDs get a line. Use one ID per *person* (all of a ragdoll's
  * parts share it), not per body part, or every joint grows a seam.
  */
-export function setInkId(material: NodeMaterial, id: number | Node<'float'>): void {
-  material.mrtNode = mrt({ inkId: encodeInkId(typeof id === 'number' ? float(id) : id) });
+export function setInkId(material: NodeMaterial, id: number | Node<'float'>, options: { hero?: boolean } = {}): void {
+  material.mrtNode = mrt({ inkId: encodeInkId(typeof id === 'number' ? float(id) : id, options.hero ?? false) });
 }
 
 export interface InkPipeline {
@@ -91,6 +100,8 @@ export function createInkPipeline(renderer: WebGPURenderer, scene: Scene, camera
   const fullWidthDistance = uniform(options.fullWidthDistance ?? 25);
   const depthThreshold = uniform(options.depthThreshold ?? 0.02);
   const normalThreshold = uniform(options.normalThreshold ?? 0.25);
+  const pileInkDarkness = uniform(options.pileInkDarkness ?? 0.72);
+  const farStrength = uniform(options.farStrength ?? 0.45);
 
   const viewDistance = (uv: Node<'vec2'>): Node<'float'> => perspectiveDepthToViewZ(depthTex.sample(uv).r, cameraNear, cameraFar).negate();
   const normalAt = (uv: Node<'vec2'>): Node<'vec3'> => unpackRGBToNormal(normalTex.sample(uv).rgb);
@@ -120,7 +131,16 @@ export function createInkPipeline(renderer: WebGPURenderer, scene: Scene, camera
   });
 
   const edgeNode = edges();
-  const finalNode = vec4(mix(colorTex.sample(screenUV).rgb, inkColor, edgeNode), 1);
+  const fill = colorTex.sample(screenUV).rgb;
+  const centreDistance = viewDistance(screenUV);
+  const isHero = idTex.sample(screenUV).z.greaterThan(0.5);
+  // Pile ink: the fill pulled toward grey and darkened, so a heap reads as
+  // bodies with drawn edges rather than a black blot.
+  const desaturated = mix(fill, vec3(dot(fill, vec3(0.299, 0.587, 0.114))), 0.6);
+  const pileInk = mix(desaturated, inkColor, pileInkDarkness);
+  const lineColor = mix(pileInk, inkColor, isHero.select(float(1), float(0)));
+  const strength = isHero.select(float(1), mix(farStrength, float(1), clamp(fullWidthDistance.div(centreDistance), 0, 1)));
+  const finalNode = vec4(mix(fill, lineColor, edgeNode.mul(strength)), 1);
   const views: Record<InkView, Node<'vec4'>> = {
     final: finalNode,
     normal: vec4(normalTex.sample(screenUV).rgb, 1),

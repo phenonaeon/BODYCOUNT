@@ -8,11 +8,20 @@
 
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial, WebGPURenderer } from 'three/webgpu';
+import { floor } from 'three/tsl';
+import { createInkPipeline, setInkId } from '../../render/ink';
+import { createToonMaterial, createToonRamp } from '../../render/toon';
+import { syncViewport } from '../../render/viewport';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { D019_RAGDOLL_LIMITS, PileSolver, createRagdollFactory, requestSolverDevice, type RigidBodyReadbackState } from '../../physics/avbd/solver';
 
 const COLLISION_GROUP_WORLD = 0x01;
 const COLLISION_GROUP_RAGDOLL = 0x04;
+
+// Muted gray-box flesh/cloth tones for the inked look; colour carries no meaning yet.
+const INK_PALETTE = [0xc9765b, 0xb5654d, 0xd08c6a, 0x9d5a47, 0xc27f66, 0xa86b55];
+const PAPER = 0xe9e2d0;
+const BODIES_PER_RAGDOLL = 10;
 
 const GATE_RAGDOLLS = 500;
 const COMPRESSION_RAGDOLLS = 100;
@@ -113,11 +122,13 @@ async function main(): Promise<void> {
   const renderer = new WebGPURenderer({ device, antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setClearColor(0x1a1a2e);
+  const look = new URLSearchParams(location.search).get('look') ?? 'ink';
+  renderer.setClearColor(look === 'ink' ? PAPER : 0x1a1a2e);
   document.body.appendChild(renderer.domElement);
   await renderer.init();
 
   const scene = new THREE.Scene();
+  if (look === 'ink') scene.background = new THREE.Color(PAPER);
   const sun = new THREE.DirectionalLight(0xffffff, 2.8);
   sun.position.set(8, 12, 5);
   scene.add(sun, new THREE.HemisphereLight(0xc7dcff, 0x425160, 1.35));
@@ -127,17 +138,17 @@ async function main(): Promise<void> {
   const orbit = new OrbitControls(camera, renderer.domElement);
   orbit.target.set(0, 2, 0);
   orbit.update();
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
 
-  const groundMaterial = new MeshStandardNodeMaterial({ color: 0x333344, roughness: 0.8 });
+  const ramp = createToonRamp();
+  const groundMaterial = look === 'ink'
+    ? createToonMaterial(0xb9ad94, ramp)
+    : new MeshStandardNodeMaterial({ color: 0x333344, roughness: 0.8 });
+  if (look === 'ink') setInkId(groundMaterial, 65535);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(100, 100).rotateX(-Math.PI / 2), groundMaterial);
   const grid = new THREE.GridHelper(100, 100, 0x555577, 0x444466);
   grid.position.y = 0.001;
-  scene.add(ground, grid);
+  scene.add(ground);
+  if (look !== 'ink') scene.add(grid);
 
   const params = new URLSearchParams(location.search);
   const sleepOn = params.get('sleep') !== '0';
@@ -163,7 +174,16 @@ async function main(): Promise<void> {
     scale: 1.0,
     defaultPose: 'standing',
     ...(limitsOn ? { jointLimits: D019_RAGDOLL_LIMITS } : {}),
+    ...(look === 'ink' ? {
+      palette: INK_PALETTE,
+      showOutline: false,
+      materialFactory: (color: number) => createToonMaterial(color, ramp),
+      // One ink ID per ragdoll (body 0 is the ground slab; each ragdoll is 10
+      // contiguous bodies), so people separate but joints stay seamless.
+      onBind: (material, bodyIndex) => setInkId(material, floor(bodyIndex.sub(1).div(BODIES_PER_RAGDOLL)).add(1)),
+    } : {}),
   });
+  const ink = look === 'ink' ? createInkPipeline(renderer, scene, camera, { fullWidthDistance: 30 }) : null;
 
   let ragdollsSpawned = 0;
   // `local` positions the ragdoll within its wave; `index` keeps jitter and colour unique.
@@ -512,6 +532,7 @@ async function main(): Promise<void> {
   let frame = 0;
   const animate = (): void => {
     requestAnimationFrame(animate);
+    syncViewport(renderer, camera);
     const now = performance.now();
     lastFrameMs = now - lastTime;
     lastTime = now;
@@ -521,7 +542,8 @@ async function main(): Promise<void> {
     }
     syncVisuals();
     renderHud();
-    renderer.render(scene, camera);
+    if (ink) ink.render();
+    else renderer.render(scene, camera);
   };
   animate();
 }
