@@ -84,10 +84,10 @@
 - [ ] Orbital↔ground camera. Spike `GlobeControls` from 3d-tiles-renderer 0.5.3 (works on WebGPU) against our own controller. Keep whichever holds precision at both ends. If ours wins, drop the dependency.
 
 **M1.4 Tombstones + source cards.**
-- [ ] GPS → ECEF placement.
-- [ ] Instanced tombstones with pulse rate encoding magnitude.
-- [ ] DC clustering stub.
-- [ ] Click → a **gray-box source card**: count, range, sources, from the parsed corpus. It is built now so that citation is structural, not bolted on later.
+- [x] GPS → ECEF placement. *(`geo.ts` `lonLatToScene`, Y-up ECEF.)*
+- [x] Instanced tombstones with pulse rate encoding magnitude. *(`scenes/earth/tombstones.ts`: 0.12·log10(count) Hz blood flash; constant screen height; billboard ↔ upright by each stone's view angle.)*
+- [x] DC clustering stub. *(`data/cluster.ts`: single-link 25 km, anchor = deadliest; 103 events → 72 stones, DC = 23. Counts never summed. Ground-level jitter for navigating a stack is Phase 2.)*
+- [x] Click → a **gray-box source card**: count, range, sources, from the parsed corpus. It is built now so that citation is structural, not bolted on later. *(`ui/sourceCard.ts`; each event cites its taxonomy line.)*
 
 **M1.5 Witness skeleton.**
 - [ ] Ground scene at Bhopal.

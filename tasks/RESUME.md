@@ -2,6 +2,13 @@
 
 *Last session: 2026-10-20. The plan is tasks/todo.md v0.3; decisions run through D-019.*
 
+## 2026-10-20 (later) — M1.4 tombstones + source cards
+- On the globe bench: 72 stones for 103 events. Click a stone for its card, Esc or click empty space to close. `?card=<event id>` opens one at load. `__globe.pick(x, y)` for scripted checks.
+- `data/cluster.ts` (DC = 23 events in one stone; counts are never summed), `scenes/earth/tombstones.ts`, `ui/sourceCard.ts` (textContent only; each event cites `BODYCOUNT-taxonomy.md:<line>`).
+- Stone orientation follows each stone's view angle, not altitude: face-on from overhead, upright when grazing. A horizon-looking ground camera therefore gets upright stones for free.
+- `tools/shot/shot.mjs` now composites DOM overlays (card, HUD) over the GPU frame.
+- **Open:** the palette is provisional; the pulse is a colour flash only (no scale throb). Instance transforms are float32 Earth-centred: fine in orbit, but they need local origins at ground scale (M1.5).
+
 ## 2026-10-20 — M1.3 Earth runtime (physics still parked)
 - **Globe bench** `/src/dev/globe/index.html` (`?lon=&lat=&alt=` km, `?sunlon=&sunlat=`, `?view=`, keys 1-5 as the ink bench). Reversed-Z on, floating origin on.
 - `src/scenes/earth/`: `bcvl.ts` (validating decoders), `geo.ts` (Y-up Earth frame, the one ECEF rotation; M1.4 places GPS with `lonLatToScene`), `globe.ts` (toon sphere + mask, Line2 coast/borders by tier, analytic atmosphere in `scene.backgroundNode`). `src/camera/floatingOrigin.ts`.

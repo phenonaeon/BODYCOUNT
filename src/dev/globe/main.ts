@@ -1,8 +1,11 @@
-// Globe bench — acceptance scene for the M1.3 Earth core (D-013, D-015).
-// Dev-only page (/src/dev/globe/index.html): the toon globe with mask, inked
-// coastlines/borders, atmosphere rim, reversed-Z and the floating origin.
+// Globe bench — acceptance scene for the M1.3 Earth core (D-013, D-015) and
+// M1.4 tombstones. Dev-only page (/src/dev/globe/index.html): the toon globe
+// with mask, inked coastlines/borders, atmosphere rim, reversed-Z, the
+// floating origin, and one pulsing tombstone per event cluster; click one for
+// its source card.
 // The orbit controller here is a bench stand-in, not the M1.3 camera spike.
-// ?lon=&lat=&alt=(km) set the start view; ?view= as on the ink bench.
+// ?lon=&lat=&alt=(km) set the start view; ?view= as on the ink bench;
+// ?card=<event id> opens that event's card.
 
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
@@ -12,10 +15,20 @@ import { createToonRamp } from '../../render/toon';
 import { syncViewport } from '../../render/viewport';
 import { EARTH_RADIUS, lonLatToScene, lonLatToUnit } from '../../scenes/earth/geo';
 import { createGlobe, loadEarthData } from '../../scenes/earth/globe';
+import { createTombstones } from '../../scenes/earth/tombstones';
+import { clusterEvents, type TombstoneCluster } from '../../data/cluster';
+import { loadEvents } from '../../data/load';
+import { createSourceCard } from '../../ui/sourceCard';
 
 declare global {
   interface Window {
-    __globe?: { ready: boolean; frames: number; set: (lon: number, lat: number, altKm: number) => void };
+    __globe?: {
+      ready: boolean;
+      frames: number;
+      set: (lon: number, lat: number, altKm: number) => void;
+      pick: (x: number, y: number) => TombstoneCluster | null;
+      clusters: readonly TombstoneCluster[];
+    };
   }
 }
 
@@ -46,8 +59,16 @@ async function main(): Promise<void> {
   const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 100, 1e9);
   const origin = new FloatingOrigin(world, camera);
 
-  const globe = createGlobe(await loadEarthData(), { ramp: createToonRamp(), inkId: 1 });
+  const ramp = createToonRamp();
+  const globe = createGlobe(await loadEarthData(), { ramp, inkId: 1 });
   world.add(globe.group);
+
+  const clusters = clusterEvents(loadEvents());
+  const tombstones = createTombstones(clusters, { ramp, inkIdBase: 2 });
+  world.add(tombstones.mesh);
+  const card = createSourceCard();
+  const hud = document.getElementById('globe-hud');
+  if (hud) hud.textContent += ` · ${String(clusters.length)} tombstones / ${String(clusters.reduce((n, c) => n + c.events.length, 0))} events`;
   scene.backgroundNode = globe.background;
 
   const ink = createInkPipeline(renderer, scene, camera, { fullWidthDistance: 1e9 });
@@ -68,11 +89,21 @@ async function main(): Promise<void> {
 
   const canvas = renderer.domElement;
   let drag: { x: number; y: number } | null = null;
+  let down = { x: 0, y: 0 };
+  const pick = (x: number, y: number): TombstoneCluster | null => tombstones.pick(x, y, window.innerWidth, window.innerHeight);
   canvas.addEventListener('pointerdown', (e) => {
     drag = { x: e.clientX, y: e.clientY };
+    down = { ...drag };
     canvas.setPointerCapture(e.pointerId);
   });
-  canvas.addEventListener('pointerup', () => (drag = null));
+  canvas.addEventListener('pointerup', (e) => {
+    drag = null;
+    // A click, not a drag: open the card under the cursor, or close it.
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+    const hit = pick(e.clientX, e.clientY);
+    if (hit) card.show(hit);
+    else card.hide();
+  });
   canvas.addEventListener('pointermove', (e) => {
     if (!drag) return;
     // Degrees per pixel scale with altitude so the ground tracks the cursor.
@@ -100,12 +131,18 @@ async function main(): Promise<void> {
       Object.assign(view, { lon, lat, alt: altKm * 1000 });
       place();
     },
+    pick,
+    clusters,
   };
+  const cardId = params.get('card');
+  const initialCard = cardId ? clusters.find((c) => c.events.some((e) => e.id === cardId)) : undefined;
+  if (initialCard) card.show(initialCard);
   void renderer.setAnimationLoop(() => {
     syncViewport(renderer, camera);
     centre.copy(world.position).applyMatrix4(camera.matrixWorldInverse);
     sunView.copy(sunEarth).transformDirection(camera.matrixWorldInverse);
     globe.updateAtmosphere(centre, sunView);
+    tombstones.update(origin.position, camera, window.innerHeight);
     ink.render();
     if (window.__globe) {
       window.__globe.frames++;
