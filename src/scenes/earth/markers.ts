@@ -47,6 +47,9 @@ const SCREEN_HEIGHT: Record<MarkerKind, number> = { primary: 34, state: 24, corp
 const MARKER_BANDS: readonly number[] = [0.62, 0.62, 0.86, 1.0];
 /** How far a stone's face turns from the horizon toward the camera (0 upright, 1 full billboard). */
 const LEAN = 0.7;
+/** Peak quiver angle (rad) about the face normal for events with no count (D-020). */
+const QUIVER = 0.06;
+const AXIS_Z = new Vector3(0, 0, 1);
 /** Smallest world height (m): a real headstone, once the camera is close. */
 const MIN_HEIGHT: Record<MarkerKind, number> = { primary: 1.2, state: 1.0, corp: 1.0, harm: 0.6 };
 const INK_BASE: Record<MarkerKind, number> = { primary: 5000, state: 6200, corp: 6800, harm: 7400 };
@@ -120,6 +123,7 @@ export function createMarkerLayer(events: readonly EventRecord[]): MarkerLayer {
   const toEye = new Vector3();
   const fwd = new Vector3();
   const right = new Vector3();
+  const tremor = new Quaternion();
   const standUp = new Vector3();
   const basis = new Matrix4();
   const hidden = new Matrix4().makeScale(0, 0, 0);
@@ -170,6 +174,14 @@ export function createMarkerLayer(events: readonly EventRecord[]): MarkerLayer {
           standUp.crossVectors(fwd, right);
           basis.makeBasis(right, standUp, fwd);
           q.setFromRotationMatrix(basis);
+          if (f === 0) {
+            // D-020: no established count, so the stone quivers. The tremor is
+            // irregular (incommensurate frequencies, per-event offsets), so it never
+            // settles into a rhythm that could be read as a rate.
+            const o = phase[m.event]! * 40;
+            const angle = QUIVER * (0.55 * Math.sin(time * 23.1 + o) + 0.3 * Math.sin(time * 37.9 + 1.7 * o) + 0.15 * Math.sin(time * 61.3 + 2.9 * o));
+            q.multiply(tremor.setFromAxisAngle(AXIS_Z, angle));
+          }
           scl.set(s, s, s);
           m4.compose(pos, q, scl);
           mesh.setMatrixAt(i, m4);

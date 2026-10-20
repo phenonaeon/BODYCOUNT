@@ -4,6 +4,23 @@ Load-bearing technical decisions. One entry per decision. Each entry: **what**, 
 
 ---
 
+## D-020 — Uncounted events quiver; counted events pulse
+**Date:** 2026-10-19
+**Status:** committed (user ruling)
+
+**Decision.** A tombstone's pulse rate encodes its death count on a log scale (about 0.25 Hz at 10, up to about 1.5 Hz at 400M). An event whose sources give no figure does **not** pulse: it **quivers**. The tremor is small, fast and irregular, built on incommensurate frequencies so it never reads as a rate. Its source card says "Count not established in the sources." At ruling time this covers 14 events, among them the Gaza blockade, the Xinjiang camps and global PFAS.
+
+**Why.** The first fallback gave unquantified events the slowest pulse, which visually claims "smallest". Standing still was the next proposal; it reads as absence. The user ruled for a quiver instead: the count is unresolved, not small and not nothing.
+
+**Alternatives weighed.**
+- Slowest pulse: rejected, it misstates magnitude.
+- Standing still: rejected by the user.
+- Imputing a number: rejected, it fabricates data.
+
+**Reversal cost.** Low. One branch in `markers.ts`.
+
+---
+
 ## D-019 — Body character: full weight, uncanny flex ("the morals bent first")
 **Date:** 2026-09-23
 **Status:** committed (user ruling on plan v0.3 Q2; Q1 and Q3 accepted as recommended)

@@ -4,7 +4,7 @@
 
 ## 2026-10-19 (later) — M1.4 tombstones + source cards built; the user approved the globe look
 - Earth bench now carries the whole corpus: 103 tombstones, 284 accomplices, faint arcs, click → card, and the Capitol cluster. Details and open items are in todo.md under the M1.4 sub-plan.
-- **Needs your call:** unquantified events stand still (no pulse).
+- Unquantified events quiver instead of pulsing (D-020, user ruling).
 - Next: M1.5 witness skeleton (ground scene at Bhopal), or approach-lighting and extents first.
 
 ## 2026-10-19 — M1.3 Earth runtime built (a–f); bench at `/src/dev/earth/index.html`

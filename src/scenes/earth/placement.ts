@@ -45,7 +45,8 @@ const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 /**
  * Pulse frequency (Hz) for a death count: log-scaled, 10 → 0.25 Hz, 4e8 → 1.5 Hz.
- * An event whose sources give no figure gets 0, standing still. Unknown is not
+ * An event whose sources give no figure gets 0: it does not beat, it quivers
+ * (D-020, markers.ts). Unknown is not
  * small, and the slowest beat would claim it was.
  */
 export function pulseHz(count: number | null): number {

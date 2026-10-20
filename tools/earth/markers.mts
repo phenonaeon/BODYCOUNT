@@ -60,10 +60,10 @@ check(arcs.lineCount === accomplices, `${arcs.lineCount} arcs`);
 // Pulse: monotone in count, within the designed band.
 const hz = events.filter((e) => eventCount(e) !== null).map((e) => pulseHz(eventCount(e)));
 check(Math.min(...hz) >= 0.25 && Math.max(...hz) <= 1.5, `pulse ${Math.min(...hz).toFixed(2)}–${Math.max(...hz).toFixed(2)} Hz`);
-check(pulseHz(null) === 0, 'an event without a count stands still (unknown is not small)');
+check(pulseHz(null) === 0, 'an event without a count has no beat (it quivers, D-020)');
 check(pulseHz(1e3) < pulseHz(1e6) && pulseHz(1e6) < pulseHz(1e8), 'pulse rises with count');
 const noCount = events.filter((e) => eventCount(e) === null).map((e) => e.id);
-console.log(`info ${noCount.length} events without a count (no pulse): ${noCount.join(', ')}`);
+console.log(`info ${noCount.length} events without a count (quiver): ${noCount.join(', ')}`);
 
 if (failures > 0) process.exit(1);
 console.log('marker placement verified');

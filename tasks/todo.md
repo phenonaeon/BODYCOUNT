@@ -160,7 +160,7 @@
     - The Capitol cluster reads "23" at orbit and is a navigable field of stones at 120 m.
     - Orbit costs +6 draws.
     - Instances are eye-relative in doubles, so there is no f32 path to jitter.
-  - **Journalism call:** the 14 events with no count in the corpus stand **still** rather than pulsing slowest, because unknown is not small. Their card says "Count not established in the sources". They include the Gaza blockade, the Xinjiang camps and PFAS. This is a doctrine-level call, so confirm it or overrule it.
+  - **D-020 (the user's ruling):** the 14 events with no count in the corpus **quiver** rather than pulse, because unknown is not small. Their card says "Count not established in the sources". They include the Gaza blockade, the Xinjiang camps and PFAS.
   - Fixes found on the way:
     - Accomplices below ~22 px were all ink, so the forms got broader, the minimums larger and the ink 1.0 px.
     - Night-side stones need their own ramp floor.
