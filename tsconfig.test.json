@@ -1,0 +1,11 @@
+{
+  // Tests run on Node (node --test, native type stripping), so they get Node
+  // types; the app config excludes them so Node globals never leak into
+  // browser code.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client", "@webgpu/types"]
+  },
+  "include": ["src/**/*.test.ts"],
+  "exclude": []
+}

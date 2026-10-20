@@ -7,6 +7,7 @@
 - `data/cluster.ts` (DC = 23 events in one stone; counts are never summed), `scenes/earth/tombstones.ts`, `ui/sourceCard.ts` (textContent only; each event cites `BODYCOUNT-taxonomy.md:<line>`).
 - Stone orientation follows each stone's view angle, not altitude: face-on from overhead, upright when grazing. A horizon-looking ground camera therefore gets upright stones for free.
 - `tools/shot/shot.mjs` now composites DOM overlays (card, HUD) over the GPU frame.
+- **`npm test`** (node:test, native TS stripping, no new runner): BCVL decode, mask sample points (fails on the pre-fix mask), Earth frame, clustering invariants, card number formatting. Tests have their own `tsconfig.test.json` (Node types stay out of app code). CI runs them.
 - **Open:** the palette is provisional; the pulse is a colour flash only (no scale throb). Instance transforms are float32 Earth-centred: fine in orbit, but they need local origins at ground scale (M1.5).
 
 ## 2026-10-20 — M1.3 Earth runtime (physics still parked)
