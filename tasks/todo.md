@@ -103,7 +103,9 @@
       - The depth test was a first difference, which fires on grazing ground. It is now a second difference of inverse depth, weighted by step asymmetry.
       - A/B on the ink bench: identical same-ID edge counts and 0 false ink on ground or sphere. The depth term is live for the pile from now on, so 1.E.10 will see it.
     - Known: the 50m coast is coarse below ~50 km altitude. The SDF residual (≤3 km) shows at grazing 1 km views; event-space stages (10m data) own that range.
-  - [ ] **e. Atmosphere rim.** A flat stylized band shell (fresnel step, palette colour), not scattering. Graphic-dark space, no photo stars (§16).
+  - [x] **e. Atmosphere rim.** A flat stylized band shell (fresnel step, palette colour), not scattering. Graphic-dark space, no photo stars (§16).
+    - *Done 2026-10-19.* `src/scenes/earth/atmosphere.ts` is an analytic background node with no shell mesh. A ray that misses the planet by less than 223 km (3.5% R) is rim: two hard bands, day or night judged at the graze point. Below the rim height it becomes the sky, fading in from 223 km to 134 km. Space is flat 0x07080c.
+    - Fix: the globe ramp is now 4 texels, so its terminator sits at N·L = 0. Three texels had put it at N·L = −1/3, which disagreed with the rim.
   - [x] **f. Minimal orbit controller** so the bench is navigable. The `GlobeControls` spike stays the separate item below.
   - **Acceptance:**
     - `/src/dev/earth/` renders an inked toon Earth that passes §16, with no photoreal layer.

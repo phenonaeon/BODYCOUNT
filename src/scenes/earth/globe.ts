@@ -38,8 +38,14 @@ export const GLOBE_PALETTE = {
   land: 0xb9a36b,
 } as const;
 
-/** Night side keeps legible colour; the day side reads in two bands. */
-export const GLOBE_BANDS: readonly number[] = [0.2, 0.7, 1.0];
+/**
+ * The toon lookup is N·L·0.5+0.5 over equal-width texels, so these four put
+ * band edges at N·L = -1/2, 0, +1/2. The hard terminator lands on the true one
+ * (N·L = 0), where the atmosphere rim also switches. Three bands would put the
+ * visible edge at N·L = -1/3, lighting a third of the night side. Night keeps
+ * legible colour; the day reads in two bands.
+ */
+export const GLOBE_BANDS: readonly number[] = [0.2, 0.2, 0.75, 1.0];
 
 export interface GlobeOptions {
   ocean?: ColorRepresentation;

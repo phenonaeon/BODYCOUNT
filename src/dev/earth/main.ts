@@ -9,11 +9,13 @@
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { FloatingOrigin } from '../../camera/floatingOrigin.ts';
+import { geodeticToWorld } from '../../camera/geodesy.ts';
 import { GeodeticOrbitController, type OrbitState } from '../../camera/orbitController.ts';
 import { loadEarthData } from '../../data/earth/load.ts';
 import { createInkPipeline, type InkView } from '../../render/ink.ts';
 import { syncViewport } from '../../render/viewport.ts';
 import { advanceNodeFrame, readCanvasPixels, type PixelRect } from '../capture.ts';
+import { createAtmosphere } from '../../scenes/earth/atmosphere.ts';
 import { createGlobe } from '../../scenes/earth/globe.ts';
 import { createSurfaceLines, SURFACE_LINE_TOLERANCE } from '../../scenes/earth/lines.ts';
 
@@ -28,6 +30,8 @@ declare global {
       /** Draws one frame and reads back RGBA pixels (works in hidden panes). */
       capture: (rect: PixelRect) => Promise<Uint8Array>;
       size: () => { width: number; height: number };
+      /** Canvas pixel of a geodetic point for the current view (after a render). */
+      project: (lon: number, lat: number, height?: number) => [number, number];
       /** Debug handles: the line group and the overlay scene. */
       lines: THREE.Group;
       overlay: THREE.Scene;
@@ -39,7 +43,6 @@ declare global {
   }
 }
 
-const SPACE = 0x07080c;
 // Sun from the upper left of the default view: a terminator across the Indian Ocean.
 const SUN_DIRECTION = new THREE.Vector3(0.35, 0.45, 0.82).normalize();
 
@@ -60,7 +63,8 @@ async function main(): Promise<void> {
   const data = await loadEarthData();
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(SPACE);
+  const atmosphere = createAtmosphere();
+  scene.backgroundNode = atmosphere.node;
   const origin = new FloatingOrigin();
   scene.add(origin.world);
 
@@ -105,6 +109,7 @@ async function main(): Promise<void> {
   const draw = (): void => {
     syncViewport(renderer, camera);
     controller.update();
+    atmosphere.update(origin.eye, SUN_DIRECTION);
     lines.update(controller.state.altitude);
     ink.render();
   };
@@ -124,6 +129,11 @@ async function main(): Promise<void> {
       return readCanvasPixels(renderer, rect);
     },
     size: () => ({ width: renderer.domElement.width, height: renderer.domElement.height }),
+    project: (lon, lat, height = 0) => {
+      const p = geodeticToWorld(lon, lat, height);
+      const v = new THREE.Vector3(p[0] - origin.eye.x, p[1] - origin.eye.y, p[2] - origin.eye.z).project(camera);
+      return [Math.round((v.x * 0.5 + 0.5) * renderer.domElement.width), Math.round((0.5 - v.y * 0.5) * renderer.domElement.height)];
+    },
     lines: lines.group,
     overlay,
     globe,
