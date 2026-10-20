@@ -82,6 +82,20 @@
 - [ ] Toon globe with a land/ocean mask, atmosphere rim shell and hard terminator.
 - [ ] Reversed-Z + camera-relative floating origin.
 - [ ] Orbital↔ground camera. Spike `GlobeControls` from 3d-tiles-renderer 0.5.3 (works on WebGPU) against our own controller. Keep whichever holds precision at both ends. If ours wins, drop the dependency.
+- **M1.3 runtime plan (2026-10-19; pile physics parked at user request).** Built on a dev bench, `src/dev/earth/`, like the gate and ink benches, then promoted to `src/scenes/earth/`.
+  - [x] **a. Decoders.** `src/data/earth/bcvl.ts`: BCVL v1 polylines and the 1-bit mask. Hard-fail on bad magic, version, non-monotonic offsets or a size mismatch. Verified against `manifest.json` counts and the 28.8% land figure.
+    - *Done 2026-10-19.* `npm run earth:verify` checks manifest counts, the cos-weighted land area and 10 land/ocean probes. It caught two bake bugs, now fixed (`planarEdges`): the Antarctic cap was ocean, and Chukotka's rows mis-filled. The mask now matches the vector area to 0.05% of the sphere.
+  - [ ] **b. Precision frame (D-015).** `src/camera/frame.ts`: WGS84 geodetic → ECEF in doubles. Camera fixed at the origin; the world group is re-offset by −cameraECEF every frame. Renderer `reversedDepthBuffer: true`.
+    - Boundary test: no vertex jitter or depth fighting at 40,000 km, 100 km, 1 km and 10 m altitude.
+  - [ ] **c. Toon globe.** WGS84 ellipsoid mesh with the toon ramp. The mask is unpacked to an R8 texture → land/ocean palette from the style bible. Hard terminator from a sun direction. Globe gets its own ink ID, so the limb inks through the D-018 pass.
+  - [ ] **d. Ink lines.** Coastlines and borders as `Line2NodeMaterial` screen-width lines (present in r186), lifted geometrically above the surface: no `polygonOffset` until r187 (#34606). Swap 110m → 50m by altitude, with no pop.
+  - [ ] **e. Atmosphere rim.** A flat stylized band shell (fresnel step, palette colour), not scattering. Graphic-dark space, no photo stars (§16).
+  - [ ] **f. Minimal orbit controller** so the bench is navigable. The `GlobeControls` spike stays the separate item below.
+  - **Acceptance:**
+    - `/src/dev/earth/` renders an inked toon Earth that passes §16, with no photoreal layer.
+    - 50m coasts are crisp at regional zoom, with b's four altitudes clean.
+    - fps and draw calls are recorded on the perf HUD.
+    - Strict typecheck and lint stay green.
 
 **M1.4 Tombstones + source cards.**
 - [ ] GPS → ECEF placement.

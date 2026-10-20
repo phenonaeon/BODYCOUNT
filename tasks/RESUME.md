@@ -22,7 +22,7 @@
   - Baseline without sleep: 78–84% settled, max speed 3–5 m/s.
 - **M1.1 D-019 joint limits** (swing/twist soft stops, `ragdollLimits.ts`). Built and wired; **not yet visually verified**.
 - **M1.2 cel + ink:** `render/toon.ts`, `render/ink.ts` (depth, normal and ID lines; hero vs pile line colour). Verified on `src/dev/ink`. The gate renders inked by default.
-- **M1.3 data:** `npm run earth:build` bakes Natural Earth. Mask sanity check: 28.8% land.
+- **M1.3 data:** `npm run earth:build` bakes Natural Earth; `npm run earth:verify` checks it through the runtime decoders (land area 28.79%, Antarctica 12.46M km² grounded).
 
 ## Next (older, physics; see the parked note above)
 1. ~~**D-019 damping.**~~ done 2026-10-19. Add exponential linear/angular damping in the finalize-velocities kernel (`gpu/avbdState.ts`, finalize shader around line 3080; dispatch `finalizeVelocities()` around line 3354). Expose it through `PILE_DEFAULTS`.

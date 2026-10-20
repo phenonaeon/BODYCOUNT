@@ -62,13 +62,57 @@ function encodePolylines(lines) {
   return { bytes: new Uint8Array(buf), polylines: kept.length, points };
 }
 
+/**
+ * Spherical ring -> planar equirectangular edge set for even-odd fill.
+ * An edge with |dlon| > 180 crosses the antimeridian. It is cut at the map
+ * edge into two stubs, and the points where the ring touches each map edge are
+ * closed with vertical seams: paired in latitude order, and with the nearer
+ * pole added when a ring crosses an odd number of times (it encircles that
+ * pole, as Antarctica does). Dropping crossing edges outright, as v1 of this
+ * bake did, left unpaired crossings: Chukotka's rows mis-filled and the
+ * Antarctic cap came out as ocean.
+ */
+function planarEdges(ring) {
+  const edges = [];
+  const touches = { [-180]: [], [180]: [] };
+  for (let i = 1; i < ring.length; i++) {
+    const [lonA, latA] = ring[i - 1];
+    const [lonB, latB] = ring[i];
+    if (Math.abs(lonB - lonA) <= 180) {
+      edges.push([lonA, latA, lonB, latB]);
+      continue;
+    }
+    const sideA = lonA > 0 ? 180 : -180;
+    const t = (sideA - lonA) / (lonB + 2 * sideA - lonA);
+    const lat = latA + t * (latB - latA);
+    edges.push([lonA, latA, sideA, lat], [-sideA, lat, lonB, latB]);
+    touches[sideA].push(lat);
+    touches[-sideA].push(lat);
+  }
+  const meanLat = ring.reduce((sum, c) => sum + c[1], 0) / ring.length;
+  for (const side of [-180, 180]) {
+    const ys = touches[side];
+    if (ys.length % 2 === 1) ys.push(meanLat < 0 ? -90 : 90);
+    ys.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < ys.length; k += 2) edges.push([side, ys[k], side, ys[k + 1]]);
+  }
+  return edges;
+}
+
 /** Even-odd scanline fill of land polygons into a bit-packed equirectangular mask. */
 function rasterizeLand(geoJson) {
-  const rings = [];
+  const edges = [];
   const geometries = geoJson.type === 'FeatureCollection' ? geoJson.features.map((f) => f.geometry) : [geoJson.geometry];
   for (const geometry of geometries) {
     const polys = geometry.type === 'MultiPolygon' ? geometry.coordinates : [geometry.coordinates];
-    for (const poly of polys) for (const ring of poly) rings.push(ring);
+    for (const poly of polys) {
+      for (const ring of poly) {
+        // topojson's pole closure is a zero-height ring at +-89.999; it bounds nothing.
+        const lats = ring.map((c) => c[1]);
+        if (Math.max(...lats) - Math.min(...lats) < 1e-6) continue;
+        edges.push(...planarEdges(ring));
+      }
+    }
   }
 
   const bits = new Uint8Array((MASK_W * MASK_H) / 8);
@@ -76,17 +120,12 @@ function rasterizeLand(geoJson) {
   for (let row = 0; row < MASK_H; row++) {
     const lat = 90 - ((row + 0.5) / MASK_H) * 180;
     xs.length = 0;
-    for (const ring of rings) {
-      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const [lonA, latA] = ring[j];
-        const [lonB, latB] = ring[i];
-        if ((latA > lat) === (latB > lat)) continue;
-        // Antimeridian-spanning edges are split by world-atlas already; skip any stragglers.
-        if (Math.abs(lonB - lonA) > 180) continue;
-        xs.push(lonA + ((lat - latA) / (latB - latA)) * (lonB - lonA));
-      }
+    for (const [lonA, latA, lonB, latB] of edges) {
+      if ((latA > lat) === (latB > lat)) continue;
+      xs.push(lonA + ((lat - latA) / (latB - latA)) * (lonB - lonA));
     }
     xs.sort((a, b) => a - b);
+    if (xs.length % 2 === 1) throw new Error(`row ${row}: odd crossing count ${xs.length}`);
     for (let i = 0; i + 1 < xs.length; i += 2) {
       const c0 = Math.max(0, Math.ceil(((xs[i] + 180) / 360) * MASK_W - 0.5));
       const c1 = Math.min(MASK_W - 1, Math.floor(((xs[i + 1] + 180) / 360) * MASK_W - 0.5));

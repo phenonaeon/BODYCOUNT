@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "BODYCOUNT \u2014 a pseudomurder visceralizer (XRMAX thesis project)",
+  "description": "BODYCOUNT — a pseudomurder visceralizer (XRMAX thesis project)",
   "scripts": {
     "dev": "vite",
     "build": "node tools/data/validate.mjs && tsc -b && vite build",
@@ -13,7 +13,8 @@
     "format": "prettier --write \"src/**/*.{ts,html,css}\"",
     "validate-data": "node tools/data/validate.mjs",
     "gate:build": "vite build src/dev/gate --outDir ../../../.gate-dist --emptyOutDir",
-    "earth:build": "node tools/earth/build-vectors.mjs"
+    "earth:build": "node tools/earth/build-vectors.mjs",
+    "earth:verify": "node tools/earth/verify.mts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.20.0",
