@@ -13,7 +13,9 @@ import { GeodeticOrbitController, type OrbitState } from '../../camera/orbitCont
 import { loadEarthData } from '../../data/earth/load.ts';
 import { createInkPipeline, type InkView } from '../../render/ink.ts';
 import { syncViewport } from '../../render/viewport.ts';
+import { advanceNodeFrame, readCanvasPixels, type PixelRect } from '../capture.ts';
 import { createGlobe } from '../../scenes/earth/globe.ts';
+import { createSurfaceLines, SURFACE_LINE_TOLERANCE } from '../../scenes/earth/lines.ts';
 
 declare global {
   interface Window {
@@ -21,6 +23,16 @@ declare global {
       state: OrbitState;
       goto: (s: Partial<OrbitState>) => void;
       setView: (v: InkView) => void;
+      /** Draws one frame now: hidden panes stop requestAnimationFrame entirely. */
+      render: () => Promise<void>;
+      /** Draws one frame and reads back RGBA pixels (works in hidden panes). */
+      capture: (rect: PixelRect) => Promise<Uint8Array>;
+      size: () => { width: number; height: number };
+      /** Debug handles: the line group and the overlay scene. */
+      lines: THREE.Group;
+      overlay: THREE.Scene;
+      globe: ReturnType<typeof createGlobe>;
+      lights: { sun: THREE.DirectionalLight; ambient: THREE.AmbientLight };
       frames: number;
     };
     __earthBootError?: string;
@@ -55,10 +67,17 @@ async function main(): Promise<void> {
   // Directional light direction is position - target; both stay in camera space.
   const sun = new THREE.DirectionalLight(0xffffff, 2.4);
   sun.position.copy(SUN_DIRECTION);
-  scene.add(sun, sun.target, new THREE.AmbientLight(0xffffff, 0.35));
+  const ambient = new THREE.AmbientLight(0xffffff, 0.35);
+  scene.add(sun, sun.target, ambient);
 
   const globe = createGlobe(data.coastSdf);
   origin.world.add(globe.group);
+
+  // Map lines are already ink: they render in the overlay, never outlined again.
+  const overlay = new THREE.Scene();
+  const lines = createSurfaceLines(data);
+  overlay.add(origin.createRoot('overlay-world').add(lines.group));
+  console.info(`[EARTH] lines: ${JSON.stringify(lines.stats)}, globe chord sag ${globe.chordSag.toFixed(0)} m`);
 
   const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1e8);
   const controller = new GeodeticOrbitController(camera, origin, renderer.domElement, {
@@ -69,7 +88,12 @@ async function main(): Promise<void> {
   });
 
   // Hero ink at planetary distances: full-strength lines at any range.
-  const ink = createInkPipeline(renderer, scene, camera, { fullWidthDistance: 1e9, width: 1.5 });
+  const ink = createInkPipeline(renderer, scene, camera, {
+    fullWidthDistance: 1e9,
+    width: 1.5,
+    overlay,
+    overlayTolerance: SURFACE_LINE_TOLERANCE,
+  });
   const initialView = params.get('view') as InkView | null;
   if (initialView) ink.setView(initialView);
   const VIEWS: InkView[] = ['final', 'edges', 'normal', 'depth', 'id'];
@@ -78,19 +102,40 @@ async function main(): Promise<void> {
     if (VIEWS[i]) ink.setView(VIEWS[i]);
   });
 
+  const draw = (): void => {
+    syncViewport(renderer, camera);
+    controller.update();
+    lines.update(controller.state.altitude);
+    ink.render();
+  };
+
   window.__earth = {
     state: controller.state,
     goto: (s) => Object.assign(controller.state, s),
     setView: (v) => ink.setView(v),
+    render: async () => {
+      advanceNodeFrame(renderer);
+      draw();
+      await device.queue.onSubmittedWorkDone();
+    },
+    capture: (rect) => {
+      advanceNodeFrame(renderer);
+      draw();
+      return readCanvasPixels(renderer, rect);
+    },
+    size: () => ({ width: renderer.domElement.width, height: renderer.domElement.height }),
+    lines: lines.group,
+    overlay,
+    globe,
+    lights: { sun, ambient },
     frames: 0,
   };
+  const device = (renderer.backend as unknown as { device: GPUDevice }).device;
 
   const fmtAlt = (m: number): string => (m >= 10_000 ? `${(m / 1000).toFixed(0)} km` : `${m.toFixed(0)} m`);
   const frame = (): void => {
     requestAnimationFrame(frame);
-    syncViewport(renderer, camera);
-    controller.update();
-    ink.render();
+    draw();
     const s = controller.state;
     hud.textContent = `earth bench  lon ${s.lon.toFixed(3)}  lat ${s.lat.toFixed(3)}  alt ${fmtAlt(s.altitude)}  tilt ${s.tilt.toFixed(2)}\n` +
       `draws ${renderer.info.render.drawCalls.toString()}  tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k  · drag pan · wheel zoom · shift-drag tilt · 1-5 views`;

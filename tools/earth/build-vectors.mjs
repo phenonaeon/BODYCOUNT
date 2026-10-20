@@ -42,7 +42,8 @@ const loadTopo = (name) => JSON.parse(readFileSync(join(atlasDir, `${name}.json`
 
 /** MultiLineString coordinates -> BCVL buffer. */
 function encodePolylines(lines) {
-  const kept = lines.filter((l) => l.length >= 2);
+  // topojson closes Antarctica with a ring at -89.999: geometry, not coast.
+  const kept = lines.filter((l) => l.length >= 2 && !l.every(([, lat]) => Math.abs(lat) >= 89.9));
   const points = kept.reduce((n, l) => n + l.length, 0);
   const headerWords = 4 + kept.length + 1;
   const buf = new ArrayBuffer(headerWords * 4 + points * 2 * 4);

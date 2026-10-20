@@ -48,6 +48,36 @@ function faceDirection(face: number, s: number, t: number): Vec3d {
   return [x / len, y / len, z / len];
 }
 
+/** Geodetic unit normal (world axes) for a lon/lat in degrees. */
+export function normalAt(lonDeg: number, latDeg: number, out: Vec3d = [0, 0, 0]): Vec3d {
+  const lon = lonDeg / DEG;
+  const lat = latDeg / DEG;
+  out[0] = Math.cos(lat) * Math.cos(lon);
+  out[1] = Math.sin(lat);
+  out[2] = -Math.cos(lat) * Math.sin(lon);
+  return out;
+}
+
+/**
+ * Index into buildGlobeChunks()'s array of the chunk containing a direction:
+ * the exact inverse of faceDirection's tangent warp.
+ */
+export function chunkIndexOf(dir: Vec3d, chunksPerFace: number): number {
+  let face = 0;
+  let best = -Infinity;
+  for (let f = 0; f < 6; f++) {
+    const n = FACES[f]![0];
+    const d = dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2];
+    if (d > best) { best = d; face = f; }
+  }
+  const [, u, v] = FACES[face]!;
+  const a = (dir[0] * u[0] + dir[1] * u[1] + dir[2] * u[2]) / best;
+  const b = (dir[0] * v[0] + dir[1] * v[1] + dir[2] * v[2]) / best;
+  const cell = (x: number): number =>
+    Math.min(chunksPerFace - 1, Math.max(0, Math.floor(((Math.atan(x) * 4) / Math.PI + 1) * 0.5 * chunksPerFace)));
+  return (face * chunksPerFace + cell(b)) * chunksPerFace + cell(a);
+}
+
 /** Geodetic normal (world axes) → surface point on the ellipsoid, plus height. */
 export function surfaceAt(normal: Vec3d, height = 0, out: Vec3d = [0, 0, 0]): Vec3d {
   // world = (X, Z, -Y) of ECEF, so lat = asin(world.y), lon = atan2(-world.z, world.x).

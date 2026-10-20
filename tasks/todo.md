@@ -95,7 +95,14 @@
     - *Done 2026-10-19.* `src/scenes/earth/globe.ts` plus the bench at `/src/dev/earth/`. Geography and orientation were checked visually (India, north up). It draws in 385 draws / 786k tris; nothing is culled beyond the horizon yet.
     - The binary mask stair-stepped at regional zoom (20 km texels). The fill now reads a **coast SDF** baked from the vector coast (4096×2048 R8, 569 KB gzipped). Measured against the true 50m coast it is 0.07 texel at the median and 0.33 at p95 (≈0.7 / 3.3 km).
     - Known: the limb ink is black on near-black space, so it is invisible until the atmosphere rim (e) gives it something to separate.
-  - [ ] **d. Ink lines.** Coastlines and borders as `Line2NodeMaterial` screen-width lines (present in r186), lifted geometrically above the surface: no `polygonOffset` until r187 (#34606). Swap 110m → 50m by altitude, with no pop.
+  - [x] **d. Ink lines.** Coastlines and borders as `Line2NodeMaterial` screen-width lines (present in r186), lifted geometrically above the surface: no `polygonOffset` until r187 (#34606). Swap 110m → 50m by altitude, with no pop.
+    - *Done 2026-10-19.* `src/scenes/earth/lines.ts`: lines on the true surface, subdivided to ≤ 5 m chord sag, and chunk-local. 50m uses 384 local origins; 110m (above 8,000 km) uses 6. Orbit costs 397 draws.
+    - Lines render as the ink pipeline's `overlay`, composited with a depth tolerance plus a depth-gradient slack. A geometric lift was tried first and showed as parallax at grazing views.
+    - **Two latent M1.2 ink bugs, found here and fixed in `render/ink.ts`:**
+      - TSL `cameraNear`/`cameraFar` bind to the composite's quad camera, so the depth term was dead (distance ≡ 0) in every bench and gate run.
+      - The depth test was a first difference, which fires on grazing ground. It is now a second difference of inverse depth, weighted by step asymmetry.
+      - A/B on the ink bench: identical same-ID edge counts and 0 false ink on ground or sphere. The depth term is live for the pile from now on, so 1.E.10 will see it.
+    - Known: the 50m coast is coarse below ~50 km altitude. The SDF residual (≤3 km) shows at grazing 1 km views; event-space stages (10m data) own that range.
   - [ ] **e. Atmosphere rim.** A flat stylized band shell (fresnel step, palette colour), not scattering. Graphic-dark space, no photo stars (§16).
   - [x] **f. Minimal orbit controller** so the bench is navigable. The `GlobeControls` spike stays the separate item below.
   - **Acceptance:**

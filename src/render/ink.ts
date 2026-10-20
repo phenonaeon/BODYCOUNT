@@ -7,16 +7,15 @@
 // depth, which in a pile is most contacts. Materials opt in with setInkId(). Width is in pixels; far lines thin out
 // so a distant pile doesn't drown in black.
 
-import { Color, type Camera, type ColorRepresentation, type Scene } from 'three';
+import { Color, type Camera, type ColorRepresentation, type PerspectiveCamera, type Scene } from 'three';
 import { RenderPipeline, type Node, type NodeMaterial, type WebGPURenderer } from 'three/webgpu';
 import {
   Fn,
-  cameraFar,
-  cameraNear,
   clamp,
   dot,
   float,
   floor,
+  fwidth,
   max,
   mix,
   mod,
@@ -55,6 +54,20 @@ export interface InkOptions {
   pileInkDarkness?: number;
   /** Line strength at extreme distance, as a fraction of full (pile lines only). */
   farStrength?: number;
+  /**
+   * Drawn after edge detection and composited where it is in front of the
+   * scene's depth: already-inked content (map lines) that must not be outlined.
+   */
+  overlay?: Scene;
+  /**
+   * An overlay pixel shows when its view distance is within
+   * `metres + relative * distance` of the scene's, plus the scene's own
+   * depth change across `pixels` pixels. The first term lets lines lie on a
+   * true surface the scene draws as slightly inset chords. The gradient term
+   * keeps a line's full width when the ground is seen at a grazing angle,
+   * where one pixel spans far more depth than any fixed slack.
+   */
+  overlayTolerance?: { metres: number; relative: number; pixels: number };
 }
 
 export type InkView = 'final' | 'normal' | 'depth' | 'edges' | 'id';
@@ -81,9 +94,8 @@ export interface InkPipeline {
   render: () => void;
 }
 
-const NEIGHBOURS: readonly [number, number][] = [
-  [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1],
-];
+/** Opposite neighbour pairs: horizontal, vertical, both diagonals. */
+const NEIGHBOUR_PAIRS: readonly [number, number][] = [[1, 0], [0, 1], [1, 1], [1, -1]];
 
 export function createInkPipeline(renderer: WebGPURenderer, scene: Scene, camera: Camera, options: InkOptions = {}): InkPipeline {
   const scenePass = pass(scene, camera);
@@ -103,7 +115,13 @@ export function createInkPipeline(renderer: WebGPURenderer, scene: Scene, camera
   const pileInkDarkness = uniform(options.pileInkDarkness ?? 0.72);
   const farStrength = uniform(options.farStrength ?? 0.45);
 
-  const viewDistance = (uv: Node<'vec2'>): Node<'float'> => perspectiveDepthToViewZ(depthTex.sample(uv).r, cameraNear, cameraFar).negate();
+  // The scene camera's clip planes. TSL's cameraNear/cameraFar would bind to the
+  // camera of whatever is being drawn, and in this composite that is the
+  // fullscreen quad's orthographic camera (near 0, far 1): every depth then
+  // decodes to distance 0. That silently disabled the depth term until 2026-10-19.
+  const sceneNear = uniform((camera as PerspectiveCamera).near);
+  const sceneFar = uniform((camera as PerspectiveCamera).far);
+  const viewDistance = (uv: Node<'vec2'>): Node<'float'> => perspectiveDepthToViewZ(depthTex.sample(uv).r, sceneNear, sceneFar).negate();
   const normalAt = (uv: Node<'vec2'>): Node<'vec3'> => unpackRGBToNormal(normalTex.sample(uv).rgb);
   const idAt = (uv: Node<'vec2'>): Node<'vec2'> => idTex.sample(uv).xy;
 
@@ -117,12 +135,26 @@ export function createInkPipeline(renderer: WebGPURenderer, scene: Scene, camera
     let depthJump: Node<'float'> = float(0);
     let crease: Node<'float'> = float(0);
     let idChange: Node<'float'> = float(0);
-    for (const [dx, dy] of NEIGHBOURS) {
-      const uv = screenUV.add(texel.mul(vec2(dx, dy)));
-      depthJump = max(depthJump, viewDistance(uv).sub(centreDistance).abs().div(centreDistance));
-      crease = max(crease, float(1).sub(dot(centreNormal, normalAt(uv))));
-      const idDelta = idAt(uv).sub(centreId).abs();
-      idChange = max(idChange, idDelta.x.add(idDelta.y));
+    for (const [dx, dy] of NEIGHBOUR_PAIRS) {
+      const uvA = screenUV.add(texel.mul(vec2(dx, dy)));
+      const uvB = screenUV.sub(texel.mul(vec2(dx, dy)));
+      // Second difference of inverse depth: 1/z is affine in screen space on
+      // any plane, so a floor or ocean seen at a grazing angle scores 0 however
+      // fast its depth changes. A step of relative size j scores about j. A
+      // first difference fired across grazing ground and blacked out horizons.
+      // Smooth curvature (a planet near its horizon) also bends 1/z, but
+      // symmetrically on both sides, whereas a real step is one-sided. So the
+      // score is weighted by asymmetry |a+b| / (|a|+|b|): 1 for a step, ~0 for a bend.
+      const a = centreDistance.div(viewDistance(uvA)).sub(1);
+      const b = centreDistance.div(viewDistance(uvB)).sub(1);
+      const second = a.add(b).abs();
+      const asymmetry = second.div(a.abs().add(b.abs()).add(1e-6));
+      depthJump = max(depthJump, second.mul(smoothstep(0.35, 0.7, asymmetry)));
+      for (const uv of [uvA, uvB]) {
+        crease = max(crease, float(1).sub(dot(centreNormal, normalAt(uv))));
+        const idDelta = idAt(uv).sub(centreId).abs();
+        idChange = max(idChange, idDelta.x.add(idDelta.y));
+      }
     }
     const silhouette = smoothstep(depthThreshold.mul(0.5), depthThreshold, depthJump);
     const creaseLine = smoothstep(normalThreshold.mul(0.5), normalThreshold, crease);
@@ -140,7 +172,21 @@ export function createInkPipeline(renderer: WebGPURenderer, scene: Scene, camera
   const pileInk = mix(desaturated, inkColor, pileInkDarkness);
   const lineColor = mix(pileInk, inkColor, isHero.select(float(1), float(0)));
   const strength = isHero.select(float(1), mix(farStrength, float(1), clamp(fullWidthDistance.div(centreDistance), 0, 1)));
-  const finalNode = vec4(mix(fill, lineColor, edgeNode.mul(strength)), 1);
+  let inked: Node<'vec3'> = mix(fill, lineColor, edgeNode.mul(strength));
+  if (options.overlay) {
+    const overlayPass = pass(options.overlay, camera);
+    const overlayDepth = overlayPass.getTextureNode('depth').sample(screenUV).r;
+    // Cleared depth is 0 under reversed-Z, 1 otherwise.
+    const covered = renderer.reversedDepthBuffer ? overlayDepth.greaterThan(0) : overlayDepth.lessThan(1);
+    const overlayDistance = perspectiveDepthToViewZ(overlayDepth, sceneNear, sceneFar).negate();
+    const tolerance = options.overlayTolerance ?? { metres: 0, relative: 0, pixels: 0 };
+    // The gradient term is capped so a silhouette's depth jump can't wave through far-side lines.
+    const gradientSlack = fwidth(centreDistance).mul(tolerance.pixels).min(centreDistance.mul(0.05));
+    const slack = float(tolerance.metres).add(centreDistance.mul(tolerance.relative)).add(gradientSlack);
+    const inFront = overlayDistance.lessThanEqual(centreDistance.add(slack));
+    inked = covered.and(inFront).select(overlayPass.getTextureNode('output').sample(screenUV).rgb, inked);
+  }
+  const finalNode = vec4(inked, 1);
   const views: Record<InkView, Node<'vec4'>> = {
     final: finalNode,
     normal: vec4(normalTex.sample(screenUV).rgb, 1),
@@ -159,6 +205,10 @@ export function createInkPipeline(renderer: WebGPURenderer, scene: Scene, camera
       pipeline.outputNode = views[view];
       pipeline.needsUpdate = true;
     },
-    render: () => pipeline.render(),
+    render: () => {
+      sceneNear.value = (camera as PerspectiveCamera).near;
+      sceneFar.value = (camera as PerspectiveCamera).far;
+      pipeline.render();
+    },
   };
 }

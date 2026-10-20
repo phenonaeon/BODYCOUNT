@@ -51,8 +51,8 @@ export interface GlobeOptions {
 export interface Globe {
   readonly group: Group;
   readonly material: MeshToonNodeMaterial;
-  /** Lift (m) that keeps surface lines and markers above every mesh chord. */
-  readonly surfaceLift: number;
+  /** Worst depth (m) of the mesh's chords below the true surface. */
+  readonly chordSag: number;
   setColors: (ocean: ColorRepresentation, land: ColorRepresentation) => void;
 }
 
@@ -105,7 +105,7 @@ export function createGlobe(sdf: CoastSdf, options: GlobeOptions = {}): Globe {
   return {
     group,
     material,
-    surfaceLift: maxChordSag(chunks, segments) * 1.25,
+    chordSag: maxChordSag(chunks, segments),
     setColors: (o, l) => {
       ocean.value.set(o);
       land.value.set(l);

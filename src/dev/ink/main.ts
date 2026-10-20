@@ -12,10 +12,19 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createInkPipeline, setInkId, type InkView } from '../../render/ink';
 import { createToonMaterial, createToonRamp } from '../../render/toon';
 import { syncViewport } from '../../render/viewport';
+import { advanceNodeFrame, readCanvasPixels, type PixelRect } from '../capture';
 
 declare global {
   interface Window {
-    __ink?: { setView: (view: InkView) => void; ready: boolean };
+    __ink?: {
+      setView: (view: InkView) => void;
+      ready: boolean;
+      /** Renders one frame and reads back RGBA pixels (works in hidden panes). */
+      capture: (rect: PixelRect) => Promise<Uint8Array>;
+      size: () => { width: number; height: number };
+      /** Projects a world point to canvas pixels, for locating features. */
+      project: (p: [number, number, number]) => [number, number];
+    };
   }
 }
 
@@ -103,7 +112,21 @@ async function main(): Promise<void> {
     if (view) ink.setView(view);
   });
 
-  window.__ink = { setView: ink.setView, ready: false };
+  window.__ink = {
+    setView: ink.setView,
+    ready: false,
+    capture: (rect) => {
+      advanceNodeFrame(renderer);
+      syncViewport(renderer, camera);
+      ink.render();
+      return readCanvasPixels(renderer, rect);
+    },
+    size: () => ({ width: renderer.domElement.width, height: renderer.domElement.height }),
+    project: (p) => {
+      const v = new THREE.Vector3(...p).project(camera);
+      return [Math.round((v.x * 0.5 + 0.5) * renderer.domElement.width), Math.round((0.5 - v.y * 0.5) * renderer.domElement.height)];
+    },
+  };
   void renderer.setAnimationLoop(() => {
     syncViewport(renderer, camera);
     orbit.update();

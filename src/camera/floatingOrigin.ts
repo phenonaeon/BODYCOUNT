@@ -15,9 +15,19 @@ export class FloatingOrigin {
   readonly world = new Group();
   /** Camera position in world metres, double precision. The source of truth. */
   readonly eye = new Vector3();
+  /** Extra world roots for other scenes (e.g. the ink overlay), moved in lockstep. */
+  private readonly roots: Group[] = [];
 
   constructor() {
     this.world.name = 'floating-origin-world';
+  }
+
+  /** A second world root for another scene; it follows `world` exactly. */
+  createRoot(name: string): Group {
+    const root = new Group();
+    root.name = name;
+    this.roots.push(root);
+    return root;
   }
 
   setEye(p: Vec3d | Vector3): void {
@@ -29,7 +39,9 @@ export class FloatingOrigin {
   apply(camera: Camera): void {
     camera.position.set(0, 0, 0);
     camera.updateMatrixWorld();
-    this.world.position.copy(this.eye).negate();
-    this.world.updateMatrixWorld(true);
+    for (const root of [this.world, ...this.roots]) {
+      root.position.copy(this.eye).negate();
+      root.updateMatrixWorld(true);
+    }
   }
 }

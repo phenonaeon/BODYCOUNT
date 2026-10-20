@@ -19,9 +19,9 @@
     "50m": {
       "coastline": {
         "file": "coastline-50m.bin",
-        "polylines": 1419,
-        "points": 60627,
-        "bytes": 490712
+        "polylines": 1418,
+        "points": 60370,
+        "bytes": 488652
       },
       "borders": {
         "file": "borders-50m.bin",

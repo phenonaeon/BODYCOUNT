@@ -34,5 +34,7 @@
 5. **User:** 1.E.10 30-second watch at `/src/dev/gate/index.html` (inked look), judged against D-019.
 
 ## Gotchas
+- **Hidden-pane verification (2026-10-19):** in a hidden pane rAF stops entirely and `drawImage(canvas)` returns the last *presented* frame, which is stale. r186 `Renderer.render()` does not advance the node frame, so `PassNode`s stop re-rendering. Use `src/dev/capture.ts` (`advanceNodeFrame` + `readCanvasPixels`), exposed as `__earth.capture` / `__ink.capture`.
+- **TSL camera uniforms in post:** `cameraNear`/`cameraFar`/camera matrices inside a `RenderPipeline` composite bind to the quad's camera, not the scene's. Pass scene-camera values as explicit uniforms.
 - Preview panes run hidden: rAF is throttled and the console buffer evicts old lines. Use `?auto=1`, `__gate.stepChecked(n)` for shader errors, and `__gateBootError`.
 - Two simulations on one GPU starve each other.
