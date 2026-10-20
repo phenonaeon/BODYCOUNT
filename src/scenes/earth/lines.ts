@@ -22,7 +22,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import type { Vec3d } from '../../camera/geodesy.ts';
 import type { Polylines } from '../../data/earth/bcvl.ts';
 import type { EarthData, EarthTier } from '../../data/earth/load.ts';
-import { buildGlobeChunks, chunkIndexOf, normalAt, surfaceAt } from './quadsphere.ts';
+import { beyondHorizon, buildGlobeChunks, chunkIndexOf, normalAt, surfaceAt } from './quadsphere.ts';
 
 const EARTH_R = 6371008.8;
 /** Max chord sag of a line segment below the surface, metres. */
@@ -44,8 +44,8 @@ export const LINE_STYLES = {
 export interface SurfaceLines {
   /** Add to a floating-origin root in the overlay scene. */
   readonly group: Group;
-  /** Shows the tier for this altitude. */
-  update: (altitude: number) => void;
+  /** Shows the tier for this altitude and hides buckets beyond the horizon. */
+  update: (altitude: number, eye: { x: number; y: number; z: number }) => void;
   readonly stats: { segments: Record<EarthTier, number>; objects: number };
 }
 
@@ -128,6 +128,8 @@ export function createSurfaceLines(
   const tiers: Record<EarthTier, Group> = { '110m': new Group(), '50m': new Group() };
   const segments: Record<EarthTier, number> = { '110m': 0, '50m': 0 };
   let objects = 0;
+  // Fine-tier buckets for horizon culling (coarse ones span whole faces).
+  const fine: { obj: LineSegments2; center: Vec3d; radius: number }[] = [];
   for (const tier of ['110m', '50m'] as const) {
     const { perFace, centers } = originsFor(tier);
     for (const [lines, mat] of [[data.borders[tier], borderMaterial], [data.coastline[tier], coastMaterial]] as const) {
@@ -140,6 +142,11 @@ export function createSurfaceLines(
         const c = centers[i]!;
         obj.position.set(c[0], c[1], c[2]);
         tiers[tier].add(obj);
+        if (tier === '50m') {
+          let radius = 0;
+          for (let k = 0; k < positions.length; k += 3) radius = Math.max(radius, Math.hypot(positions[k]!, positions[k + 1]!, positions[k + 2]!));
+          fine.push({ obj, center: c, radius });
+        }
         objects++;
       });
     }
@@ -148,10 +155,11 @@ export function createSurfaceLines(
 
   return {
     group,
-    update: (altitude) => {
-      const fine = altitude < swapAltitude;
-      tiers['50m'].visible = fine;
-      tiers['110m'].visible = !fine;
+    update: (altitude, eye) => {
+      const showFine = altitude < swapAltitude;
+      tiers['50m'].visible = showFine;
+      tiers['110m'].visible = !showFine;
+      if (showFine) for (const b of fine) b.obj.visible = !beyondHorizon(b.center, b.radius, eye);
     },
     stats: { segments, objects },
   };

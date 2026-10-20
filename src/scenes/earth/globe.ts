@@ -28,7 +28,7 @@ import { asin, atan, attribute, float, fwidth, mix, smoothstep, texture, uniform
 import type { CoastSdf } from '../../data/earth/bcvl.ts';
 import { setInkId } from '../../render/ink.ts';
 import { createToonRamp } from '../../render/toon.ts';
-import { buildGlobeChunks, maxChordSag } from './quadsphere.ts';
+import { beyondHorizon, buildGlobeChunks, maxChordSag } from './quadsphere.ts';
 
 /** Ink ID for the planet: one silhouette, drawn as hero (black) ink. */
 export const GLOBE_INK_ID = 4000;
@@ -60,6 +60,8 @@ export interface Globe {
   /** Worst depth (m) of the mesh's chords below the true surface. */
   readonly chordSag: number;
   setColors: (ocean: ColorRepresentation, land: ColorRepresentation) => void;
+  /** Per frame: hides chunks beyond the horizon. `eye` is in world metres. */
+  update: (eye: { x: number; y: number; z: number }) => void;
 }
 
 function sdfTexture(sdf: CoastSdf): DataTexture {
@@ -96,6 +98,7 @@ export function createGlobe(sdf: CoastSdf, options: GlobeOptions = {}): Globe {
 
   const group = new Group();
   group.name = 'globe';
+  const culled: { mesh: Mesh; center: [number, number, number]; radius: number }[] = [];
   for (const c of chunks) {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(c.positions, 3));
@@ -106,12 +109,16 @@ export function createGlobe(sdf: CoastSdf, options: GlobeOptions = {}): Globe {
     mesh.position.set(c.center[0], c.center[1], c.center[2]);
     mesh.name = `globe-${c.face.toString()}-${c.i.toString()}-${c.j.toString()}`;
     group.add(mesh);
+    culled.push({ mesh, center: c.center, radius: c.radius });
   }
 
   return {
     group,
     material,
     chordSag: maxChordSag(chunks, segments),
+    update: (eye) => {
+      for (const c of culled) c.mesh.visible = !beyondHorizon(c.center, c.radius, eye);
+    },
     setColors: (o, l) => {
       ocean.value.set(o);
       land.value.set(l);

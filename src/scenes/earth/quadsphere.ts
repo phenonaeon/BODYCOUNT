@@ -7,7 +7,7 @@
 // normal, so normals are exact and lon/lat fall straight out in the shader.
 // Positions are stored relative to the chunk centre: small numbers, f32-safe.
 
-import { geodeticToWorld, type Vec3d } from '../../camera/geodesy.ts';
+import { geodeticToWorld, WGS84_B, type Vec3d } from '../../camera/geodesy.ts';
 
 export interface GlobeChunk {
   readonly face: number;
@@ -157,4 +157,21 @@ export function maxChordSag(chunks: readonly GlobeChunk[], segments: number): nu
     }
   }
   return (longest * longest) / (8 * 6356752.3);
+}
+
+/**
+ * True when a chunk (centre + bounding radius) lies wholly beyond the horizon
+ * seen from `eye`: frustum culling cannot know that the far side of the planet
+ * is hidden. Uses the polar radius (the larger horizon angle) plus a small margin,
+ * so it never culls anything visible.
+ */
+export function beyondHorizon(center: Vec3d, radius: number, eye: { x: number; y: number; z: number }): boolean {
+  const d = Math.hypot(eye.x, eye.y, eye.z);
+  if (d <= WGS84_B) return false;
+  const c = Math.hypot(center[0], center[1], center[2]);
+  const cosAngle = (center[0] * eye.x + center[1] * eye.y + center[2] * eye.z) / (c * d);
+  const angle = Math.acos(Math.max(-1, Math.min(1, cosAngle)));
+  const horizon = Math.acos(WGS84_B / d);
+  const chunkAngle = Math.asin(Math.min(1, radius / c));
+  return angle - chunkAngle > horizon + 0.01;
 }

@@ -32,6 +32,10 @@ declare global {
       size: () => { width: number; height: number };
       /** Canvas pixel of a geodetic point for the current view (after a render). */
       project: (lon: number, lat: number, height?: number) => [number, number];
+      /** Disable horizon culling, for verifying it hides nothing visible. */
+      noCull?: boolean;
+      /** Draw calls and triangles of the last draw, all passes. */
+      stats: () => { drawCalls: number; triangles: number };
       /** Debug handles: the line group and the overlay scene. */
       lines: THREE.Group;
       overlay: THREE.Scene;
@@ -44,6 +48,7 @@ declare global {
 }
 
 // Sun from the upper left of the default view: a terminator across the Indian Ocean.
+const NO_CULL = { x: 0, y: 0, z: 0 };
 const SUN_DIRECTION = new THREE.Vector3(0.35, 0.45, 0.82).normalize();
 
 async function main(): Promise<void> {
@@ -106,12 +111,22 @@ async function main(): Promise<void> {
     if (VIEWS[i]) ink.setView(VIEWS[i]);
   });
 
+  // renderer.info resets per render() call, and the ink pipeline renders
+  // several passes, so totals are accumulated over one draw().
+  const lastStats = { drawCalls: 0, triangles: 0 };
   const draw = (): void => {
     syncViewport(renderer, camera);
     controller.update();
     atmosphere.update(origin.eye, SUN_DIRECTION);
-    lines.update(controller.state.altitude);
+    // An eye at the planet's centre disables horizon culling (A/B checks).
+    const cullEye = window.__earth?.noCull ? NO_CULL : origin.eye;
+    lines.update(controller.state.altitude, cullEye);
+    globe.update(cullEye);
+    renderer.info.autoReset = false;
+    renderer.info.reset();
     ink.render();
+    lastStats.drawCalls = renderer.info.render.drawCalls;
+    lastStats.triangles = renderer.info.render.triangles;
   };
 
   window.__earth = {
@@ -129,6 +144,7 @@ async function main(): Promise<void> {
       return readCanvasPixels(renderer, rect);
     },
     size: () => ({ width: renderer.domElement.width, height: renderer.domElement.height }),
+    stats: () => ({ ...lastStats }),
     project: (lon, lat, height = 0) => {
       const p = geodeticToWorld(lon, lat, height);
       const v = new THREE.Vector3(p[0] - origin.eye.x, p[1] - origin.eye.y, p[2] - origin.eye.z).project(camera);
@@ -143,12 +159,22 @@ async function main(): Promise<void> {
   const device = (renderer.backend as unknown as { device: GPUDevice }).device;
 
   const fmtAlt = (m: number): string => (m >= 10_000 ? `${(m / 1000).toFixed(0)} km` : `${m.toFixed(0)} m`);
+  // Frame time over the last 60 frames: meaningful only in a visible tab.
+  const frameTimes: number[] = [];
+  let lastTime = performance.now();
   const frame = (): void => {
     requestAnimationFrame(frame);
+    const now = performance.now();
+    frameTimes.push(now - lastTime);
+    lastTime = now;
+    if (frameTimes.length > 60) frameTimes.shift();
     draw();
     const s = controller.state;
+    const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
+    const p95 = [...frameTimes].sort((a, b) => a - b)[Math.floor(frameTimes.length * 0.95)] ?? 0;
     hud.textContent = `earth bench  lon ${s.lon.toFixed(3)}  lat ${s.lat.toFixed(3)}  alt ${fmtAlt(s.altitude)}  tilt ${s.tilt.toFixed(2)}\n` +
-      `draws ${renderer.info.render.drawCalls.toString()}  tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k  · drag pan · wheel zoom · shift-drag tilt · 1-5 views`;
+      `${avg.toFixed(1)} ms avg  ${p95.toFixed(1)} ms p95  draws ${lastStats.drawCalls.toString()}  tris ${(lastStats.triangles / 1000).toFixed(0)}k\n` +
+      'drag pan · wheel zoom · shift-drag tilt · 1-5 views';
     window.__earth!.frames++;
   };
   frame();

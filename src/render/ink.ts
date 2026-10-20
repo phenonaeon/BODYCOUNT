@@ -15,7 +15,6 @@ import {
   dot,
   float,
   floor,
-  fwidth,
   max,
   mix,
   mod,
@@ -180,8 +179,17 @@ export function createInkPipeline(renderer: WebGPURenderer, scene: Scene, camera
     const covered = renderer.reversedDepthBuffer ? overlayDepth.greaterThan(0) : overlayDepth.lessThan(1);
     const overlayDistance = perspectiveDepthToViewZ(overlayDepth, sceneNear, sceneFar).negate();
     const tolerance = options.overlayTolerance ?? { metres: 0, relative: 0, pixels: 0 };
-    // The gradient term is capped so a silhouette's depth jump can't wave through far-side lines.
-    const gradientSlack = fwidth(centreDistance).mul(tolerance.pixels).min(centreDistance.mul(0.05));
+    // The scene's depth slope per pixel, taken as the smaller one-sided
+    // difference on each axis. A real grazing slope is steep on both sides; a
+    // silhouette (surface against space, near surface against far) is steep on
+    // one side only. fwidth would count that jump, and that let lines just
+    // behind the planet's horizon leak through at the limb.
+    const px = vec2(1, 1).div(screenSize);
+    const slopeOn = (step: Node<'vec2'>): Node<'float'> =>
+      viewDistance(screenUV.add(step)).sub(centreDistance).abs()
+        .min(viewDistance(screenUV.sub(step)).sub(centreDistance).abs());
+    const slope = slopeOn(vec2(px.x, 0)).add(slopeOn(vec2(0, px.y)));
+    const gradientSlack = slope.mul(tolerance.pixels);
     const slack = float(tolerance.metres).add(centreDistance.mul(tolerance.relative)).add(gradientSlack);
     const inFront = overlayDistance.lessThanEqual(centreDistance.add(slack));
     inked = covered.and(inFront).select(overlayPass.getTextureNode('output').sample(screenUV).rgb, inked);

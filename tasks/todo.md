@@ -106,11 +106,23 @@
   - [x] **e. Atmosphere rim.** A flat stylized band shell (fresnel step, palette colour), not scattering. Graphic-dark space, no photo stars (§16).
     - *Done 2026-10-19.* `src/scenes/earth/atmosphere.ts` is an analytic background node with no shell mesh. A ray that misses the planet by less than 223 km (3.5% R) is rim: two hard bands, day or night judged at the graze point. Below the rim height it becomes the sky, fading in from 223 km to 134 km. Space is flat 0x07080c.
     - Fix: the globe ramp is now 4 texels, so its terminator sits at N·L = 0. Three texels had put it at N·L = −1/3, which disagreed with the rim.
-  - [x] **f. Minimal orbit controller** so the bench is navigable. The `GlobeControls` spike stays the separate item below.
+  - [x] **f. Minimal orbit controller** so the bench is navigable. Plus horizon culling (globe chunks and 50m line buckets). The `GlobeControls` spike stays the separate item below.
   - **Acceptance:**
     - `/src/dev/earth/` renders an inked toon Earth that passes §16, with no photoreal layer.
     - 50m coasts are crisp at regional zoom, with b's four altitudes clean.
     - fps and draw calls are recorded on the perf HUD.
+    - *Status 2026-10-19:* typecheck, lint, `earth:verify` and `earth:precision` all green. Draws/tris measured per view with horizon culling, pixel-identical to unculled:
+
+      | View | Draws | Tris |
+      |---|---|---|
+      | Orbit 20,000 km | 189 | 592k |
+      | Swap edge 7,900 km | 274 | 547k |
+      | Limb 2,000 km | 41 | 79k |
+      | Regional 1,500 km | 18 | 30k |
+      | 50 km | 10 | 17k |
+      | 1 km | 6 | 10k |
+
+    - **Open:** fps / p95 need a visible tab. The bench HUD shows ms avg/p95, and hidden panes throttle. The §16 look also needs your eye (the user's).
     - Strict typecheck and lint stay green.
 
 **M1.4 Tombstones + source cards.**

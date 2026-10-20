@@ -2,6 +2,14 @@
 
 *Last session: 2026-10-19. The plan is tasks/todo.md v0.3; decisions run through D-019.*
 
+## 2026-10-19 — M1.3 Earth runtime built (a–f); bench at `/src/dev/earth/index.html`
+- **What's there:** decoders + verified bake (`earth:verify`), WGS84 + floating origin + chunked quadsphere (`earth:precision`), and a toon globe on a coast SDF. Plus surface ink lines (50m/110m), an analytic atmosphere rim/sky, a geodetic orbit controller and horizon culling. Commits 10160d1 → HEAD.
+- **Ink fixes that touch the pile:** the depth-silhouette term was dead since M1.2, because TSL camera uniforms in post bind to the quad camera. It is now live, as a second difference with an asymmetry weight. The ink bench A/B is unchanged, but the gate's pile look will gain same-ID depth lines.
+- **Waiting on you (the user):** a visible-tab look at the Earth bench (§16 judgement, ms avg/p95 on the HUD). The 1.E.10 pile watch also now includes the live depth ink.
+- **Next candidates:**
+  - M1.3 `GlobeControls` spike vs our controller.
+  - M1.4 tombstones (GPS → ECEF placement is ready via `geodeticToWorld` + floating origin).
+
 ## 2026-10-19 — pile physics PARKED (user: progress other areas)
 - **D-019 damping landed.** Exponential linear/angular damping in the finalize-velocities kernel. `PILE_DEFAULTS.linearDamping` 0.3, `angularDamping` 3.0 (linear is light on purpose: it brakes free fall). Gate params `?lindamp=` / `?angdamp=`; `tune()` takes both.
 - **Found the real culprit: the joint limits pumped energy.** A/B at t=20 s, both with damping (`__gate.outliers()` is the new probe):
