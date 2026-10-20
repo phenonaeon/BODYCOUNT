@@ -13,7 +13,7 @@ import { createInkPipeline, setInkId } from '../../render/ink';
 import { createToonMaterial, createToonRamp } from '../../render/toon';
 import { syncViewport } from '../../render/viewport';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { D019_RAGDOLL_LIMITS, PileSolver, createRagdollFactory, requestSolverDevice, type RigidBodyReadbackState } from '../../physics/avbd/solver';
+import { D019_RAGDOLL_LIMITS, PILE_DEFAULTS, PileSolver, createRagdollFactory, requestSolverDevice, type RigidBodyReadbackState } from '../../physics/avbd/solver';
 
 const COLLISION_GROUP_WORLD = 0x01;
 const COLLISION_GROUP_RAGDOLL = 0x04;
@@ -87,6 +87,8 @@ interface GateDriver {
   stepChecked: (n: number) => Promise<string | null>;
   /** Island-sleep internals: why bodies are (not) falling asleep. */
   sleepStats: () => Promise<Record<string, unknown> | null>;
+  /** The fastest dynamic bodies, with ragdoll and part index (part 0..9 per ragdollFactory order). */
+  outliers: (count?: number) => Promise<Record<string, unknown>[] | null>;
   poke: () => Promise<void>;
   drop: () => void;
   state: () => Snapshot & { verdicts: Verdicts; ragdolls: number };
@@ -152,9 +154,18 @@ async function main(): Promise<void> {
 
   const params = new URLSearchParams(location.search);
   const sleepOn = params.get('sleep') !== '0';
-  const solver = new PileSolver(device, { maxBodies: MAX_BODIES, sleep: sleepOn });
+  // `?lindamp=` / `?angdamp=` override the D-019 damping for A/B runs.
+  const dampParam = (key: string, fallback: number): number => {
+    const v = Number.parseFloat(params.get(key) ?? '');
+    return Number.isFinite(v) && v >= 0 ? v : fallback;
+  };
+  const linearDamping = dampParam('lindamp', PILE_DEFAULTS.linearDamping);
+  const angularDamping = dampParam('angdamp', PILE_DEFAULTS.angularDamping);
+  const solver = new PileSolver(device, { maxBodies: MAX_BODIES, sleep: sleepOn, linearDamping, angularDamping });
   const limitsOn = params.get('limits') !== '0';
-  console.info(`[GATE] island sleep ${sleepOn ? 'ON' : 'OFF'}, D-019 joint limits ${limitsOn ? 'ON' : 'OFF'}`);
+  console.info(
+    `[GATE] island sleep ${sleepOn ? 'ON' : 'OFF'}, D-019 joint limits ${limitsOn ? 'ON' : 'OFF'}, damping lin ${linearDamping} ang ${angularDamping}`,
+  );
   // Static ground slab; its top face sits at y = 0 under the visual plane.
   solver.addBody({
     position: [0, -1, 0],
@@ -474,6 +485,23 @@ async function main(): Promise<void> {
         quietSeconds: Object.fromEntries(label(quietBuckets).map((l, i) => [l, quietHist[i]])),
         driftFromAnchorM: Object.fromEntries(label(driftBuckets).map((l, i) => [l, driftHist[i]])),
       };
+    },
+    outliers: async (count = 10) => {
+      const states = await readStates();
+      if (!states) return null;
+      return states
+        .filter((st) => st.inverseMass > 0)
+        .sort((a, b) => speedOf(b) - speedOf(a))
+        .slice(0, count)
+        .map((st) => ({
+          body: st.body,
+          ragdoll: Math.floor((st.body - 1) / BODIES_PER_RAGDOLL),
+          part: (st.body - 1) % BODIES_PER_RAGDOLL,
+          speed: +speedOf(st).toFixed(2),
+          spin: +Math.hypot(...st.angularVelocity).toFixed(2),
+          position: st.position.map((v) => +v.toFixed(2)),
+          asleep: sleepFlags?.[st.body] === 1,
+        }));
     },
     poke,
     drop,

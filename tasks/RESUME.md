@@ -1,6 +1,15 @@
 # RESUME — pick up here
 
-*Last session: 2026-10-05. The plan is tasks/todo.md v0.3; decisions run through D-019.*
+*Last session: 2026-10-19. The plan is tasks/todo.md v0.3; decisions run through D-019.*
+
+## 2026-10-19 — pile physics PARKED (user: progress other areas)
+- **D-019 damping landed.** Exponential linear/angular damping in the finalize-velocities kernel. `PILE_DEFAULTS.linearDamping` 0.3, `angularDamping` 3.0 (linear is light on purpose: it brakes free fall). Gate params `?lindamp=` / `?angdamp=`; `tune()` takes both.
+- **Found the real culprit: the joint limits pumped energy.** A/B at t=20 s, both with damping (`__gate.outliers()` is the new probe):
+  - A, limits on (old code): 66% settled, 32% asleep, max 11.4 m/s, 20 segments spinning >10 rad/s. Single limbs whipped on otherwise calm ragdolls.
+  - B, `?limits=0`: 84% settled, 47% asleep, max 3.6 m/s, 1 spinner.
+  - Cause: the swing stop's push ignored the twist frame and was radial on an ellipse, so the force was non-conservative.
+- **Fix written, NOT gated.** `jointLimitExcess()` plus a central-difference gradient over B-local rotations, so the force is exactly -grad(kC²/2). It compiles and steps clean (`stepChecked(120)`).
+- **Resume physics with:** run C (limits on, the new code) to t=20 with the same probe and compare against B. Then the full settle verdict. Then the visual limits check.
 
 ## Done this session (all committed)
 - **M1.0.** Solver vendored into `src/physics/avbd/upstream` and conformed to strict TS. `PileSolver` wrapper. Gate harness at `src/dev/gate`. `npm run gate:build` creates frozen regression builds.
@@ -15,8 +24,8 @@
 - **M1.2 cel + ink:** `render/toon.ts`, `render/ink.ts` (depth, normal and ID lines; hero vs pile line colour). Verified on `src/dev/ink`. The gate renders inked by default.
 - **M1.3 data:** `npm run earth:build` bakes Natural Earth. Mask sanity check: 28.8% land.
 
-## Next
-1. **D-019 damping.** Add exponential linear/angular damping in the finalize-velocities kernel (`gpu/avbdState.ts`, finalize shader around line 3080; dispatch `finalizeVelocities()` around line 3354). Expose it through `PILE_DEFAULTS`.
+## Next (older, physics; see the parked note above)
+1. ~~**D-019 damping.**~~ done 2026-10-19. Add exponential linear/angular damping in the finalize-velocities kernel (`gpu/avbdState.ts`, finalize shader around line 3080; dispatch `finalizeVelocities()` around line 3354). Expose it through `PILE_DEFAULTS`.
    - Hypothesis: undamped, free-swinging limbs are the remaining 26% awake and the >1 m/s tail.
    - Rerun the gate with `?sleep=1` (limits on, the default) and `?limits=0` for A/B.
 2. Check the limits visually (gate on the dev server, visible tab); tune `UNCANNY_EXCESS` and stiffness.

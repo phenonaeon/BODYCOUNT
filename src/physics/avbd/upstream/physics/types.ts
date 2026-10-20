@@ -49,6 +49,9 @@ export interface PhysicsConfig {
   sleepTime?: number | undefined;
   sleepWakeSpeed?: number | undefined;
   sleepWakeHops?: number | undefined;
+  /** BODYCOUNT D-019 exponential velocity damping, per second. */
+  linearDamping?: number | undefined;
+  angularDamping?: number | undefined;
 }
 
 type CommonRigidBodyDesc = {

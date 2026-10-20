@@ -279,6 +279,23 @@ const jointConstraintHelpers = wgsl(/* wgsl */`
         return value == value && abs(value) <= 0x1.fffffep+127f;
       }
 
+      // BODYCOUNT D-019: signed swing/twist excess (radians, > 0 beyond the
+      // stop) of a rest-relative rotation, decomposed about body B's local Y.
+      fn jointLimitExcess(deviationIn: vec4f, limitSwing: vec4f, limitTwist: vec4f) -> vec2f {
+        let deviation = select(deviationIn, -deviationIn, deviationIn.w < 0.0);
+        let twistLen = length(vec2f(deviation.y, deviation.w));
+        let twistQ = select(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0, deviation.y, 0.0, deviation.w) / twistLen, twistLen > 1e-6);
+        let swingQ = qmul(deviation, qconj(twistQ));
+        let swingSin = length(swingQ.xyz);
+        let swingAngle = 2.0 * atan2(swingSin, swingQ.w);
+        let swingAxis = select(vec3f(0.0), swingQ.xyz / swingSin, swingSin > 1e-6);
+        let swingOffset = vec2f(swingAxis.x, swingAxis.z) * swingAngle - limitSwing.xy;
+        let swingNorm = length(swingOffset / max(limitSwing.zw, vec2f(1e-3)));
+        let swingExcess = length(swingOffset) * (1.0 - 1.0 / max(swingNorm, 1e-6));
+        let twistOffset = 2.0 * atan2(twistQ.y, twistQ.w) - limitTwist.x;
+        return vec2f(swingExcess, abs(twistOffset) - max(limitTwist.y, 1e-3));
+      }
+
       fn integrateQuaternionBackByAngularVelocity(
         currentQ: vec4f,
         angularVelocity: vec3f,
@@ -2053,37 +2070,44 @@ ${inertiaSetup}
             A[4][4] += jointGeomDiag.y;
             A[5][5] += jointGeomDiag.z;
 
-            // D-019 swing/twist soft stops. The deviation from the rest relation is
-            // decomposed about body B's local Y (limb) axis; beyond the limit a
-            // one-sided penalty pushes back along the violated direction.
+            // D-019 swing/twist soft stops: one-sided penalties on the swing and
+            // twist excess of the rest-relative rotation. The rows are the excess
+            // gradients, taken by central differences over body B's local
+            // rotations, so the stop force is exactly -grad(k C^2 / 2) and can
+            // never pump energy (a hand-derived radial push did: limbs whipped).
             let limitTwist = loadJointLimitTwist(jointRecords, jointIndex);
             if (jointType == JOINT_TYPE_SPHERICAL && limitTwist.w > 0.5) {
               let limitSwing = loadJointLimitSwing(jointRecords, jointIndex);
               let kLimit = limitTwist.z;
               let rest = normalize(loadJointRestRelativeRotation(jointRecords, jointIndex));
-              var deviation = qmul(qconj(rest), qmul(qconj(currentQA), currentQB));
-              if (deviation.w < 0.0) { deviation = -deviation; }
-              let twistLen = length(vec2f(deviation.y, deviation.w));
-              let twistQ = select(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(0.0, deviation.y, 0.0, deviation.w) / twistLen, twistLen > 1e-6);
-              let swingQ = qmul(deviation, qconj(twistQ));
-              let swingSin = length(swingQ.xyz);
-              let swingAngle = 2.0 * atan2(swingSin, swingQ.w);
-              let swingAxis = select(vec3f(0.0), swingQ.xyz / swingSin, swingSin > 1e-6);
-              let swingOffset = vec2f(swingAxis.x, swingAxis.z) * swingAngle - limitSwing.xy;
-              let swingNorm = length(swingOffset / max(limitSwing.zw, vec2f(1e-3)));
-              let limitSign = select(-1.0, 1.0, isJointB);
-              if (swingNorm > 1.0) {
-                let offsetLen = max(length(swingOffset), 1e-6);
-                let excess = offsetLen * (1.0 - 1.0 / swingNorm);
-                let dir = swingOffset / offsetLen;
-                let g = qrot(currentQB, vec3f(dir.x, 0.0, dir.y)) * (limitSign * torqueArm);
-                addScalarConstraint(&A, &b, array<f32, 6>(0.0, 0.0, 0.0, g.x, g.y, g.z), kLimit, kLimit * excess * torqueArm);
-              }
-              let twistOffset = 2.0 * atan2(twistQ.y, twistQ.w) - limitTwist.x;
-              let twistExcess = abs(twistOffset) - max(limitTwist.y, 1e-3);
-              if (twistExcess > 0.0) {
-                let axis = qrot(currentQB, vec3f(0.0, 1.0, 0.0)) * (sign(twistOffset) * limitSign * torqueArm);
-                addScalarConstraint(&A, &b, array<f32, 6>(0.0, 0.0, 0.0, axis.x, axis.y, axis.z), kLimit, kLimit * twistExcess * torqueArm);
+              let deviation = qmul(qconj(rest), qmul(qconj(currentQA), currentQB));
+              let excess = jointLimitExcess(deviation, limitSwing, limitTwist);
+              if (max(excess.x, excess.y) > 0.0) {
+                let h = 1e-3;
+                let sh = sin(0.5 * h);
+                let ch = cos(0.5 * h);
+                var gradSwing = vec3f(0.0);
+                var gradTwist = vec3f(0.0);
+                for (var axisIndex = 0u; axisIndex < 3u; axisIndex++) {
+                  var e = vec3f(0.0);
+                  e[axisIndex] = sh;
+                  let plus = jointLimitExcess(qmul(deviation, vec4f(e, ch)), limitSwing, limitTwist);
+                  let minus = jointLimitExcess(qmul(deviation, vec4f(-e, ch)), limitSwing, limitTwist);
+                  let d = (plus - minus) / (2.0 * h);
+                  // A jump means the stencil straddled a wrap (twist at +-pi); drop it.
+                  gradSwing[axisIndex] = select(d.x, 0.0, abs(d.x) > 8.0);
+                  gradTwist[axisIndex] = select(d.y, 0.0, abs(d.y) > 8.0);
+                }
+                // Local gradients to world; body A sees the negated rotation.
+                let limitSign = select(-1.0, 1.0, isJointB);
+                if (excess.x > 0.0) {
+                  let g = qrot(currentQB, gradSwing) * (limitSign * torqueArm);
+                  addScalarConstraint(&A, &b, array<f32, 6>(0.0, 0.0, 0.0, g.x, g.y, g.z), kLimit, kLimit * excess.x * torqueArm);
+                }
+                if (excess.y > 0.0) {
+                  let g = qrot(currentQB, gradTwist) * (limitSign * torqueArm);
+                  addScalarConstraint(&A, &b, array<f32, 6>(0.0, 0.0, 0.0, g.x, g.y, g.z), kLimit, kLimit * excess.y * torqueArm);
+                }
               }
             }
 
@@ -3124,6 +3148,8 @@ ${inertiaSetup}
         angularVelocities: ptr<storage, array<vec4f>, read_write>,
         sleepData: ptr<storage, array<vec4f>, read>,
         dt: f32,
+        linearDamping: f32,
+        angularDamping: f32,
         bodyCount: u32,
         workgroupId: vec3u,
         localId: vec3u,
@@ -3158,8 +3184,10 @@ ${inertiaSetup}
         let dq = select(dqRaw, -dqRaw, dqRaw.w < 0.0);
         let w = 2.0 * dq.xyz / dtSafe;
 
-        velocities[gid] = vec4f(v, 0.0);
-        angularVelocities[gid] = vec4f(w, 0.0);
+        // BODYCOUNT D-019: exponential damping (per second), carried into the
+        // next step's inertial prediction. Positions are already final.
+        velocities[gid] = vec4f(v * exp(-linearDamping * dtSafe), 0.0);
+        angularVelocities[gid] = vec4f(w * exp(-angularDamping * dtSafe), 0.0);
       }
     `, [qmul, qconj]);
 
@@ -3173,6 +3201,8 @@ ${inertiaSetup}
       angularVelocities: storage(angularVelocities, 'vec4f', maxBodies),
       sleepData: storage(sleepData, 'vec4f', maxBodies * SLEEP_VEC4S_PER_BODY).toReadOnly(),
       dt: uniform(1 / 60 / 4),
+      linearDamping: uniform(0),
+      angularDamping: uniform(0),
       bodyCount: uniform(0),
       workgroupId,
       localId,
@@ -3351,10 +3381,13 @@ ${inertiaSetup}
     }
   }
 
-  finalizeVelocities(renderer: any, bodyCount: number, dt: number): void {
+  finalizeVelocities(renderer: any, bodyCount: number, dt: number, linearDamping = 0, angularDamping = 0): void {
     if (bodyCount <= 0) return;
-    this.finalizeVelocitiesKernel.computeNode.parameters.bodyCount.value = bodyCount;
-    this.finalizeVelocitiesKernel.computeNode.parameters.dt.value = dt;
+    const params = this.finalizeVelocitiesKernel.computeNode.parameters;
+    params.bodyCount.value = bodyCount;
+    params.dt.value = dt;
+    params.linearDamping.value = linearDamping;
+    params.angularDamping.value = angularDamping;
     const workgroups = Math.ceil(bodyCount / WORKGROUP_SIZE);
     renderer.compute(this.finalizeVelocitiesKernel, [workgroups, 1, 1]);
   }

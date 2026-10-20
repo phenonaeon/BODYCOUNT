@@ -39,6 +39,12 @@ export const PILE_DEFAULTS = {
   sleepTime: 0.5,
   sleepWakeSpeed: 1.0,
   sleepWakeHops: 3,
+  // D-019 weight: exponential damping per second, applied when velocities are
+  // finalized. Angular is heavy (half-life ~0.23 s) so limbs stop swinging;
+  // linear stays light because it also brakes free fall (terminal speed is
+  // g / linearDamping), and a floaty fall reads as anything but mass arriving.
+  linearDamping: 0.3,
+  angularDamping: 3.0,
 } as const;
 
 export interface SolverOptions {
@@ -50,6 +56,8 @@ export interface SolverOptions {
   maxContactsPerBodySolver?: number;
   friction?: number;
   sleep?: boolean;
+  linearDamping?: number;
+  angularDamping?: number;
 }
 
 export interface SolverTuning {
@@ -58,6 +66,8 @@ export interface SolverTuning {
   pairSweeps?: number;
   friction?: number;
   sleep?: boolean;
+  linearDamping?: number;
+  angularDamping?: number;
 }
 
 /**
@@ -120,6 +130,8 @@ export class PileSolver {
       sleepTime: PILE_DEFAULTS.sleepTime,
       sleepWakeSpeed: PILE_DEFAULTS.sleepWakeSpeed,
       sleepWakeHops: PILE_DEFAULTS.sleepWakeHops,
+      linearDamping: options.linearDamping ?? PILE_DEFAULTS.linearDamping,
+      angularDamping: options.angularDamping ?? PILE_DEFAULTS.angularDamping,
     });
     this.sleeping = options.sleep ?? PILE_DEFAULTS.sleep;
     this.engine.setAvbdPenaltyFloor(PILE_DEFAULTS.avbdPenaltyFloor);
@@ -195,12 +207,19 @@ export class PileSolver {
     if (t.solverIterations !== undefined) this.engine.setSolverIterations(t.solverIterations);
     if (t.pairSweeps !== undefined) this.engine.setAvbdPairSweeps(t.pairSweeps);
     if (t.friction !== undefined) this.engine.setAvbdFriction(t.friction);
+    if (t.linearDamping !== undefined || t.angularDamping !== undefined) {
+      const d = this.engine.getDamping();
+      this.engine.setDamping(t.linearDamping ?? d.linear, t.angularDamping ?? d.angular);
+    }
+    const damping = this.engine.getDamping();
     return {
       substeps: this.engine.getSubsteps(),
       solverIterations: this.engine.getSolverIterations(),
       pairSweeps: this.engine.getAvbdPairSweeps(),
       friction: this.engine.getAvbdFriction(),
       sleep: this.sleeping,
+      linearDamping: damping.linear,
+      angularDamping: damping.angular,
     };
   }
 }

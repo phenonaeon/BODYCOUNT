@@ -349,6 +349,8 @@ export class PhysicsEngine {
   private avbdState!: AvbdStateStage;
   private sleep!: SleepStage;
   private sleepEnabled: boolean;
+  private linearDamping: number;
+  private angularDamping: number;
   private readonly sleepParams: SleepParams;
   private playerControl?: PlayerControlStage;
   private pairDispatchTruncationWarned = false;
@@ -402,6 +404,8 @@ export class PhysicsEngine {
     this.avbdDualUpdateBeta = Math.max(0.0, config.avbdDualUpdateBeta ?? 10000.0);
     this.avbdRegularizationAlpha = Math.max(0.0, Math.min(1.0, config.avbdRegularizationAlpha ?? AVBD_REGULARIZATION_ALPHA));
     this.sleepEnabled = config.enableSleep ?? false;
+    this.linearDamping = Math.max(0.0, config.linearDamping ?? 0.0);
+    this.angularDamping = Math.max(0.0, config.angularDamping ?? 0.0);
     this.sleepParams = {
       sleepRadius: config.sleepRadius ?? 0.02,
       sleepAngle: config.sleepAngle ?? 0.05,
@@ -1438,7 +1442,7 @@ export class PhysicsEngine {
         i,
       );
     }
-    this.avbdState.finalizeVelocities(renderer, this.bodyCount, dt);
+    this.avbdState.finalizeVelocities(renderer, this.bodyCount, dt, this.linearDamping, this.angularDamping);
     this.sleep.dispatch(renderer, this.bodyCount, dt);
     this.avbdState.capturePhaseDebug(
       renderer,
@@ -1740,6 +1744,15 @@ export class PhysicsEngine {
   setSleepEnabled(enabled: boolean): void {
     this.sleepEnabled = enabled;
     this.sleep?.setEnabled(enabled);
+  }
+
+  setDamping(linear: number, angular: number): void {
+    this.linearDamping = Math.max(0.0, linear);
+    this.angularDamping = Math.max(0.0, angular);
+  }
+
+  getDamping(): { linear: number; angular: number } {
+    return { linear: this.linearDamping, angular: this.angularDamping };
   }
 
   setSleepParams(params: Partial<SleepParams>): void {
