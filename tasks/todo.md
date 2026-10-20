@@ -78,9 +78,9 @@
 - [ ] Acceptance: an arm through a torso, and two overlapping same-palette bodies, both draw clean ink lines.
 
 **M1.3 Earth core (D-013, D-015).**
-- [ ] `tools/earth/` bakes Natural Earth 5.1.2 at 10m/50m/110m into binary line/poly buffers; ink lines via `Line2NodeMaterial` or ribbons.
-- [ ] Toon globe with a land/ocean mask, atmosphere rim shell and hard terminator.
-- [ ] Reversed-Z + camera-relative floating origin.
+- [x] `tools/earth/` bakes Natural Earth 5.1.2 at 10m/50m/110m into binary line/poly buffers; ink lines via `Line2NodeMaterial` or ribbons. *(110m/50m lines + 2048×1024 mask; 10m deferred to per-region cuts.)*
+- [x] Toon globe with a land/ocean mask, atmosphere rim shell and hard terminator. *(Rim is analytic in `scene.backgroundNode`, not a shell: no depth, so no ink ring around the air. Bench: `src/dev/globe`.)*
+- [x] Reversed-Z + camera-relative floating origin. *(`src/camera/floatingOrigin.ts`; per-mesh float32 vertices remain the limit for ground scale.)*
 - [ ] Orbital↔ground camera. Spike `GlobeControls` from 3d-tiles-renderer 0.5.3 (works on WebGPU) against our own controller. Keep whichever holds precision at both ends. If ours wins, drop the dependency.
 
 **M1.4 Tombstones + source cards.**

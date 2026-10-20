@@ -1,6 +1,16 @@
 # RESUME — pick up here
 
-*Last session: 2026-10-19. The plan is tasks/todo.md v0.3; decisions run through D-019.*
+*Last session: 2026-10-20. The plan is tasks/todo.md v0.3; decisions run through D-019.*
+
+## 2026-10-20 — M1.3 Earth runtime (physics still parked)
+- **Globe bench** `/src/dev/globe/index.html` (`?lon=&lat=&alt=` km, `?sunlon=&sunlat=`, `?view=`, keys 1-5 as the ink bench). Reversed-Z on, floating origin on.
+- `src/scenes/earth/`: `bcvl.ts` (validating decoders), `geo.ts` (Y-up Earth frame, the one ECEF rotation; M1.4 places GPS with `lonLatToScene`), `globe.ts` (toon sphere + mask, Line2 coast/borders by tier, analytic atmosphere in `scene.backgroundNode`). `src/camera/floatingOrigin.ts`.
+- **Mask bake fixed.** world-atlas rings are not cut at the antimeridian and Antarctica's ring circles the pole; the old fill dropped those edges, which flipped parity in whole rows (land streaks at 70-80°N, empty rows south of -85°). Now: unwrapped rings, pole closure, per-ring XOR spans. `landFraction` is area-weighted now: 28.7%.
+- **Ink fix for lines:** Line2 writes the sphere's normal into the normal MRT; without it every coastline grew a crease halo.
+- **Known limits:** the 2048×1024 mask (~20 km/texel) visibly disagrees with 50m lines below ~2000 km altitude. Regional scale needs a finer per-region mask or polygon fill. The palette in `EARTH_PALETTE` is provisional.
+- **Headless verification works:** `node tools/shot/shot.mjs <url> <out.png>` with the dev server up. SwiftShader WebGPU loses the device when a canvas presents, so the shim renders offscreen and reads back.
+- **Next:** the M1.3 camera spike (GlobeControls vs ours; the bench's drag/wheel controller is a stand-in). Then M1.4 tombstones. **User:** look at the globe bench on real hardware; judge palette and rim.
+
 
 ## 2026-10-19 — pile physics PARKED (user: progress other areas)
 - **D-019 damping landed.** Exponential linear/angular damping in the finalize-velocities kernel. `PILE_DEFAULTS.linearDamping` 0.3, `angularDamping` 3.0 (linear is light on purpose: it brakes free fall). Gate params `?lindamp=` / `?angdamp=`; `tune()` takes both.

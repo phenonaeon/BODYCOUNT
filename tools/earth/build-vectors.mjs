@@ -62,43 +62,79 @@ function encodePolylines(lines) {
   return { bytes: new Uint8Array(buf), polylines: kept.length, points };
 }
 
-/** Even-odd scanline fill of land polygons into a bit-packed equirectangular mask. */
+/**
+ * Wraps a longitude step into (-180, 180]: world-atlas rings are not cut at
+ * the antimeridian (Chukotka, Fiji, Antarctica jump from -180 to +180).
+ */
+const wrapStep = (d) => d - 360 * Math.round(d / 360);
+
+/**
+ * Rings in unwrapped longitude, so antimeridian-crossing rings are contiguous.
+ * A ring whose unwrapped longitude advances a full turn encircles a pole
+ * (Antarctica); it is closed through that pole so it bounds a planar area.
+ */
+function unwrapRing(ring) {
+  const out = [[ring[0][0], ring[0][1]]];
+  let lat = ring[0][1];
+  for (let i = 1; i < ring.length; i++) {
+    out.push([out[i - 1][0] + wrapStep(ring[i][0] - ring[i - 1][0]), ring[i][1]]);
+    lat += ring[i][1];
+  }
+  const turn = out[out.length - 1][0] - out[0][0];
+  if (Math.abs(turn) > 180) {
+    const pole = lat / ring.length < 0 ? -90 : 90;
+    out.push([out[out.length - 1][0], pole], [out[0][0], pole], out[0]);
+  }
+  return out;
+}
+
+/**
+ * Scanline fill of land polygons into a bit-packed equirectangular mask. Each
+ * ring toggles (XOR) the spans inside it, so holes cancel and rings need no
+ * shared parity; spans wrap around the antimeridian.
+ */
 function rasterizeLand(geoJson) {
   const rings = [];
   const geometries = geoJson.type === 'FeatureCollection' ? geoJson.features.map((f) => f.geometry) : [geoJson.geometry];
   for (const geometry of geometries) {
     const polys = geometry.type === 'MultiPolygon' ? geometry.coordinates : [geometry.coordinates];
-    for (const poly of polys) for (const ring of poly) rings.push(ring);
+    for (const poly of polys) for (const ring of poly) rings.push(unwrapRing(ring));
   }
 
   const bits = new Uint8Array((MASK_W * MASK_H) / 8);
   const xs = [];
   for (let row = 0; row < MASK_H; row++) {
     const lat = 90 - ((row + 0.5) / MASK_H) * 180;
-    xs.length = 0;
     for (const ring of rings) {
+      xs.length = 0;
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         const [lonA, latA] = ring[j];
         const [lonB, latB] = ring[i];
         if ((latA > lat) === (latB > lat)) continue;
-        // Antimeridian-spanning edges are split by world-atlas already; skip any stragglers.
-        if (Math.abs(lonB - lonA) > 180) continue;
         xs.push(lonA + ((lat - latA) / (latB - latA)) * (lonB - lonA));
       }
-    }
-    xs.sort((a, b) => a - b);
-    for (let i = 0; i + 1 < xs.length; i += 2) {
-      const c0 = Math.max(0, Math.ceil(((xs[i] + 180) / 360) * MASK_W - 0.5));
-      const c1 = Math.min(MASK_W - 1, Math.floor(((xs[i + 1] + 180) / 360) * MASK_W - 0.5));
-      for (let col = c0; col <= c1; col++) {
-        const p = row * MASK_W + col;
-        bits[p >> 3] |= 0x80 >> (p & 7);
+      xs.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        const c0 = Math.ceil(((xs[i] + 180) / 360) * MASK_W - 0.5);
+        const c1 = Math.min(Math.floor(((xs[i + 1] + 180) / 360) * MASK_W - 0.5), c0 + MASK_W - 1);
+        for (let c = c0; c <= c1; c++) {
+          const p = row * MASK_W + (((c % MASK_W) + MASK_W) % MASK_W);
+          bits[p >> 3] ^= 0x80 >> (p & 7);
+        }
       }
     }
   }
+  // Area-weighted (cos lat): equirect rows near the poles cover little ground.
   let land = 0;
-  for (const b of bits) for (let k = 0; k < 8; k++) land += (b >> k) & 1;
-  return { bits, landFraction: land / (MASK_W * MASK_H) };
+  let total = 0;
+  for (let row = 0; row < MASK_H; row++) {
+    const w = Math.cos((90 - ((row + 0.5) / MASK_H) * 180) * (Math.PI / 180));
+    let n = 0;
+    for (let c = row * (MASK_W / 8); c < (row + 1) * (MASK_W / 8); c++) for (let k = 0; k < 8; k++) n += (bits[c] >> k) & 1;
+    land += n * w;
+    total += MASK_W * w;
+  }
+  return { bits, landFraction: land / total };
 }
 
 mkdirSync(outDir, { recursive: true });
@@ -127,7 +163,7 @@ const { bits, landFraction } = rasterizeLand(feature(land50, land50.objects.land
 const maskFile = `land-mask-${MASK_W}x${MASK_H}.bin`;
 writeFileSync(join(outDir, maskFile), bits);
 manifest.landMask = { file: maskFile, width: MASK_W, height: MASK_H, source: 'land-50m', landFraction: +landFraction.toFixed(4) };
-console.log(`land mask ${MASK_W}x${MASK_H}: ${(landFraction * 100).toFixed(1)}% land (Earth: ~29%)`);
+console.log(`land mask ${MASK_W}x${MASK_H}: ${(landFraction * 100).toFixed(1)}% of surface area is land (Earth: ~29%)`);
 
 writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
 console.log(`wrote ${outDir}`);
