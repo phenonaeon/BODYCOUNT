@@ -1,10 +1,11 @@
-// Earth bench (todo M1.3): the stylized Earth on its own, reversed-Z and
-// floating origin, to be judged against style bible §16 at every altitude.
+// Earth bench (todo M1.3, M1.4): the stylized Earth with the corpus's
+// tombstones, accomplices and source cards. Reversed-Z and floating origin,
+// to be judged against style bible §16 at every altitude.
 // Dev-only page (/src/dev/earth/index.html).
 //   ?lon=&lat=&alt=(m)&tilt=(rad)  initial view (default: over Bhopal)
 //   ?view=final|edges|normal|depth|id  ink debug views (keys 1-5)
-// Drag pans, wheel zooms, right/shift-drag tilts. window.__earth exposes the
-// controller state and a goto() for scripted checks.
+// Drag pans, wheel zooms, right/shift-drag tilts, click a marker for its card.
+// window.__earth exposes the controller state and a goto() for scripted checks.
 
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
@@ -17,7 +18,11 @@ import { syncViewport } from '../../render/viewport.ts';
 import { advanceNodeFrame, readCanvasPixels, type PixelRect } from '../capture.ts';
 import { createAtmosphere } from '../../scenes/earth/atmosphere.ts';
 import { createGlobe } from '../../scenes/earth/globe.ts';
-import { createSurfaceLines, SURFACE_LINE_TOLERANCE } from '../../scenes/earth/lines.ts';
+import { createLineLayer, createSurfaceLines, lineMaterial, SURFACE_LINE_TOLERANCE, type LineLayer } from '../../scenes/earth/lines.ts';
+import { createMarkerLayer, projectMarkers } from '../../scenes/earth/markers.ts';
+import { accompliceArcs } from '../../scenes/earth/placement.ts';
+import { loadCorpus } from '../../data/load.ts';
+import { createSourceCard } from '../../ui/sourceCard.ts';
 
 declare global {
   interface Window {
@@ -41,6 +46,12 @@ declare global {
       overlay: THREE.Scene;
       globe: ReturnType<typeof createGlobe>;
       lights: { sun: THREE.DirectionalLight; ambient: THREE.AmbientLight };
+      /** Selects an event by id (opens its card, lights its accomplices); null closes. */
+      select: (eventId: string | null) => void;
+      /** Clicks at a canvas pixel, as a user would. Returns the picked event id. */
+      clickAt: (x: number, y: number) => string | null;
+      markers: ReturnType<typeof createMarkerLayer>;
+      events: ReturnType<typeof loadCorpus>['events'];
       frames: number;
     };
     __earthBootError?: string;
@@ -85,8 +96,48 @@ async function main(): Promise<void> {
   // Map lines are already ink: they render in the overlay, never outlined again.
   const overlay = new THREE.Scene();
   const lines = createSurfaceLines(data);
-  overlay.add(origin.createRoot('overlay-world').add(lines.group));
+  const overlayWorld = origin.createRoot('overlay-world');
+  overlay.add(overlayWorld.add(lines.group));
   console.info(`[EARTH] lines: ${JSON.stringify(lines.stats)}, globe chord sag ${globe.chordSag.toFixed(0)} m`);
+
+  // Tombstones and accomplices (M1.4). Eye-relative instances: scene root, not the world.
+  const { events } = loadCorpus();
+  const markers = createMarkerLayer(events);
+  scene.add(...markers.meshes);
+  // Every accomplice is tied to its primary (D-011): faint arcs always, bright for the selection.
+  // Faint by design (D-011): present everywhere, never a flight-path graphic.
+  // Faint by colour, not width: a sub-pixel line drops pixels and turns into dashes.
+  const arcMaterial = lineMaterial({ color: 0x4a2622, width: 1.0 });
+  const arcSet = [{ lines: accompliceArcs(markers.markers), material: arcMaterial }];
+  const arcs = createLineLayer({ coarse: arcSet, fine: arcSet }, { name: 'accomplice-arcs' });
+  overlayWorld.add(arcs.group);
+  const litArcMaterial = lineMaterial({ color: 0xe0473c, width: 2.2 });
+  let litArcs: LineLayer | null = null;
+  console.info(`[EARTH] markers: ${markers.markers.length.toString()} (${events.length.toString()} events)`);
+
+  const card = createSourceCard(document.body, () => select(null));
+  const select = (event: number | null): void => {
+    markers.select(event);
+    if (litArcs) overlayWorld.remove(litArcs.group);
+    litArcs = null;
+    if (event === null) {
+      card.hide();
+      return;
+    }
+    const lines = accompliceArcs(markers.markers, (m) => m.event === event);
+    if (lines.lineCount > 0) {
+      const set = [{ lines, material: litArcMaterial }];
+      litArcs = createLineLayer({ coarse: set, fine: set }, { name: 'lit-arcs' });
+      overlayWorld.add(litArcs.group);
+    }
+    card.show(events[event]!);
+  };
+
+  // Cluster counts: primaries that overlap on screen get one shared count label.
+  const labels = document.createElement('div');
+  labels.className = 'cluster-labels';
+  document.body.appendChild(labels);
+  const pickRadius = 16 * window.devicePixelRatio;
 
   const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1e8);
   const controller = new GeodeticOrbitController(camera, origin, renderer.domElement, {
@@ -99,7 +150,7 @@ async function main(): Promise<void> {
   // Hero ink at planetary distances: full-strength lines at any range.
   const ink = createInkPipeline(renderer, scene, camera, {
     fullWidthDistance: 1e9,
-    width: 1.5,
+    width: 1.0,
     overlay,
     overlayTolerance: SURFACE_LINE_TOLERANCE,
   });
@@ -121,13 +172,67 @@ async function main(): Promise<void> {
     // An eye at the planet's centre disables horizon culling (A/B checks).
     const cullEye = window.__earth?.noCull ? NO_CULL : origin.eye;
     lines.update(controller.state.altitude, cullEye);
+    arcs.update(controller.state.altitude, cullEye);
+    litArcs?.update(controller.state.altitude, cullEye);
     globe.update(cullEye);
+    markers.update(camera, origin.eye, renderer.domElement.height, performance.now() / 1000);
     renderer.info.autoReset = false;
     renderer.info.reset();
     ink.render();
     lastStats.drawCalls = renderer.info.render.drawCalls;
     lastStats.triangles = renderer.info.render.triangles;
+    updateClusterLabels();
   };
+
+  // Screen positions in canvas px, from the frame just drawn.
+  const screen = (): ReturnType<typeof projectMarkers> =>
+    projectMarkers(markers.markers, camera, origin.eye, renderer.domElement.width, renderer.domElement.height);
+
+  /** Nearest visible marker within the pick radius; its event index, or null. */
+  const pick = (x: number, y: number): number | null => {
+    let best: number | null = null;
+    let bestD = pickRadius;
+    screen().forEach((p, i) => {
+      if (!p) return;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = markers.markers[i]!.event;
+      }
+    });
+    return best;
+  };
+
+  // A click is a press and release within a few pixels; anything longer is a drag.
+  let pressAt: { x: number; y: number } | null = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    pressAt = { x: e.clientX, y: e.clientY };
+  });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!pressAt || Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 4 || e.button !== 0) return;
+    const r = window.devicePixelRatio;
+    select(pick(e.clientX * r, e.clientY * r));
+  });
+
+  function updateClusterLabels(): void {
+    const pts = screen();
+    const r = window.devicePixelRatio;
+    const groups: { x: number; y: number; n: number }[] = [];
+    markers.markers.forEach((m, i) => {
+      const p = pts[i];
+      if (m.kind !== 'primary' || !p) return;
+      const g = groups.find((q) => Math.hypot(q.x - p.x, q.y - p.y) < 14 * r);
+      if (g) g.n++;
+      else groups.push({ x: p.x, y: p.y, n: 1 });
+    });
+    labels.replaceChildren(...groups.filter((g) => g.n > 1).map((g) => {
+      const tag = document.createElement('span');
+      tag.textContent = g.n.toString();
+      tag.style.left = `${(g.x / r + 12).toFixed(0)}px`;
+      tag.style.top = `${(g.y / r - 30).toFixed(0)}px`;
+      return tag;
+    }));
+  }
 
   window.__earth = {
     state: controller.state,
@@ -154,6 +259,14 @@ async function main(): Promise<void> {
     overlay,
     globe,
     lights: { sun, ambient },
+    select: (id) => select(id === null ? null : events.findIndex((e) => e.id === id)),
+    clickAt: (x, y) => {
+      const event = pick(x, y);
+      select(event);
+      return event === null ? null : events[event]!.id;
+    },
+    markers,
+    events,
     frames: 0,
   };
   const device = (renderer.backend as unknown as { device: GPUDevice }).device;
@@ -174,7 +287,7 @@ async function main(): Promise<void> {
     const p95 = [...frameTimes].sort((a, b) => a - b)[Math.floor(frameTimes.length * 0.95)] ?? 0;
     hud.textContent = `earth bench  lon ${s.lon.toFixed(3)}  lat ${s.lat.toFixed(3)}  alt ${fmtAlt(s.altitude)}  tilt ${s.tilt.toFixed(2)}\n` +
       `${avg.toFixed(1)} ms avg  ${p95.toFixed(1)} ms p95  draws ${lastStats.drawCalls.toString()}  tris ${(lastStats.triangles / 1000).toFixed(0)}k\n` +
-      'drag pan · wheel zoom · shift-drag tilt · 1-5 views';
+      'drag pan · wheel zoom · shift-drag tilt · click a stone · 1-5 views';
     window.__earth!.frames++;
   };
   frame();

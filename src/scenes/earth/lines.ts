@@ -41,14 +41,6 @@ export const LINE_STYLES = {
   border: { color: 0x4a3d24, width: 1.0 },
 } as const satisfies Record<string, LineStyle>;
 
-export interface SurfaceLines {
-  /** Add to a floating-origin root in the overlay scene. */
-  readonly group: Group;
-  /** Shows the tier for this altitude and hides buckets beyond the horizon. */
-  update: (altitude: number, eye: { x: number; y: number; z: number }) => void;
-  readonly stats: { segments: Record<EarthTier, number>; objects: number };
-}
-
 /** Great-circle subdivision, chunk-bucketed segment pairs (world → chunk-local). */
 function bucketSegments(
   lines: Polylines,
@@ -99,68 +91,90 @@ function bucketSegments(
   return { perChunk, count };
 }
 
-export function createSurfaceLines(
-  data: EarthData,
-  options: { chunksPerFace?: number; swapAltitude?: number } = {},
-): SurfaceLines {
+/** One drawable set: polylines plus the material they are inked with. */
+export interface LineSet {
+  lines: Polylines;
+  material: Line2NodeMaterial;
+}
+
+export interface LineLayer {
+  /** Add to a floating-origin root in the overlay scene. */
+  readonly group: Group;
+  /** Shows the tier for this altitude and hides fine buckets beyond the horizon. */
+  update: (altitude: number, eye: { x: number; y: number; z: number }) => void;
+  readonly stats: { segments: { coarse: number; fine: number }; objects: number };
+}
+
+export function lineMaterial(style: LineStyle): Line2NodeMaterial {
+  const m = new Line2NodeMaterial({ color: new Color(style.color), linewidth: style.width, worldUnits: false });
+  m.depthWrite = true;
+  return m;
+}
+
+/**
+ * Surface lines in two tiers. `fine` is shown below `swapAltitude` on the
+ * globe's chunk origins (f32-safe down to ground level, horizon-culled).
+ * `coarse` is shown above it on one origin per cube face, since a pixel there
+ * spans kilometres. Pass the same sets to both when there is a single detail level.
+ */
+export function createLineLayer(
+  tiers: { coarse: readonly LineSet[]; fine: readonly LineSet[] },
+  options: { chunksPerFace?: number; swapAltitude?: number; name?: string } = {},
+): LineLayer {
   const swapAltitude = options.swapAltitude ?? 8_000_000;
   // Chord sag L²/8R ≤ LINE_SAG.
   const maxSegment = Math.sqrt(8 * EARTH_R * LINE_SAG);
-  // 50m is shown down to ground level, so it uses the globe's fine local
-  // origins. 110m is only shown above swapAltitude, where a pixel spans
-  // kilometres, so one origin per cube face is plenty: 6 draws instead of ~300.
   const fineChunks = options.chunksPerFace ?? 8;
-  const originsFor = (tier: EarthTier): { perFace: number; centers: Vec3d[] } => {
-    const perFace = tier === '50m' ? fineChunks : 1;
-    return { perFace, centers: buildGlobeChunks(perFace, 1).map((c) => c.center) };
-  };
-
-  const material = (style: LineStyle): Line2NodeMaterial => {
-    const m = new Line2NodeMaterial({ color: new Color(style.color), linewidth: style.width, worldUnits: false });
-    m.depthWrite = true;
-    return m;
-  };
-  const coastMaterial = material(LINE_STYLES.coast);
-  const borderMaterial = material(LINE_STYLES.border);
 
   const group = new Group();
-  group.name = 'surface-lines';
-  const tiers: Record<EarthTier, Group> = { '110m': new Group(), '50m': new Group() };
-  const segments: Record<EarthTier, number> = { '110m': 0, '50m': 0 };
+  group.name = options.name ?? 'surface-lines';
+  const groups = { coarse: new Group(), fine: new Group() };
+  const segments = { coarse: 0, fine: 0 };
   let objects = 0;
-  // Fine-tier buckets for horizon culling (coarse ones span whole faces).
-  const fine: { obj: LineSegments2; center: Vec3d; radius: number }[] = [];
-  for (const tier of ['110m', '50m'] as const) {
-    const { perFace, centers } = originsFor(tier);
-    for (const [lines, mat] of [[data.borders[tier], borderMaterial], [data.coastline[tier], coastMaterial]] as const) {
+  const cullable: { obj: LineSegments2; center: Vec3d; radius: number }[] = [];
+  for (const tier of ['coarse', 'fine'] as const) {
+    const perFace = tier === 'fine' ? fineChunks : 1;
+    const centers = buildGlobeChunks(perFace, 1).map((c) => c.center);
+    for (const { lines, material } of tiers[tier]) {
       const { perChunk, count } = bucketSegments(lines, centers, perFace, maxSegment);
       segments[tier] += count;
       perChunk.forEach((positions, i) => {
         if (positions.length === 0) return;
         const geometry = new LineSegmentsGeometry().setPositions(new Float32Array(positions));
-        const obj = new LineSegments2(geometry, mat);
+        const obj = new LineSegments2(geometry, material);
         const c = centers[i]!;
         obj.position.set(c[0], c[1], c[2]);
-        tiers[tier].add(obj);
-        if (tier === '50m') {
+        groups[tier].add(obj);
+        if (tier === 'fine') {
           let radius = 0;
           for (let k = 0; k < positions.length; k += 3) radius = Math.max(radius, Math.hypot(positions[k]!, positions[k + 1]!, positions[k + 2]!));
-          fine.push({ obj, center: c, radius });
+          cullable.push({ obj, center: c, radius });
         }
         objects++;
       });
     }
-    group.add(tiers[tier]);
+    group.add(groups[tier]);
   }
 
   return {
     group,
     update: (altitude, eye) => {
       const showFine = altitude < swapAltitude;
-      tiers['50m'].visible = showFine;
-      tiers['110m'].visible = !showFine;
-      if (showFine) for (const b of fine) b.obj.visible = !beyondHorizon(b.center, b.radius, eye);
+      groups.fine.visible = showFine;
+      groups.coarse.visible = !showFine;
+      if (showFine) for (const b of cullable) b.obj.visible = !beyondHorizon(b.center, b.radius, eye);
     },
     stats: { segments, objects },
   };
+}
+
+/** Natural Earth coastlines and borders: 110m from orbit, 50m below the swap. */
+export function createSurfaceLines(data: EarthData, options: { chunksPerFace?: number; swapAltitude?: number } = {}): LineLayer {
+  const coast = lineMaterial(LINE_STYLES.coast);
+  const border = lineMaterial(LINE_STYLES.border);
+  const sets = (tier: EarthTier): LineSet[] => [
+    { lines: data.borders[tier], material: border },
+    { lines: data.coastline[tier], material: coast },
+  ];
+  return createLineLayer({ coarse: sets('110m'), fine: sets('50m') }, { ...options, name: 'surface-lines' });
 }

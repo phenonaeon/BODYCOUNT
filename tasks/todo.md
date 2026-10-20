@@ -130,6 +130,47 @@
 - [ ] Instanced tombstones with pulse rate encoding magnitude.
 - [ ] DC clustering stub.
 - [ ] Click → a **gray-box source card**: count, range, sources, from the parsed corpus. It is built now so that citation is structural, not bolted on later.
+- **M1.4 sub-plan (2026-10-19, after the user approved the globe).** Built on the earth bench.
+  - [x] **a. Placement.** `src/scenes/earth/markers.ts`:
+    - Primaries go at `event.gps`, accomplices at their own GPS. Instances are written **relative to the eye** in doubles each frame, so the whole set is one draw and exact at any altitude.
+    - A node test round-trips placement to under 1 cm.
+  - [x] **b. Tombstones.** A gray-box rounded-top slab in the toon + hero-ink grammar. Screen-constant size, with a floor in world size, so they read from orbit.
+    - Accomplices get their own shapes: state = a column, corp = a branded slab (logo is M2), harm = a low marker.
+    - **Accomplices are always drawn (D-011/D-012, non-disablable).** Each is tied to its primary by a faint great-circle arc through the lines.ts machinery.
+  - [x] **c. Pulse.** Rate ∝ log10(mid, else high, else low): about 0.25 Hz at 10, up to about 1.5 Hz at 400M. Accomplices pulse with their primary. No size encoding; the card carries the number.
+  - [x] **d. Clustering stub (D-012).** Co-located primaries (the Capitol's 23) are fanned on a deterministic spiral so each stays reachable at ground. A screen-space cluster count shows when they overlap at orbit.
+  - [x] **e. Source card.** Click (CPU screen-space pick in doubles) opens a gray-box HTML card showing:
+    - name, mid and low–high range, years, category, location kind;
+    - accomplices, with kind;
+    - source slugs and notes.
+    - Selecting a primary lights all its accomplices and arcs.
+  - **Out of scope here:** polygon/polyline harm extents (51 polygons + 9 polylines) are rendered later; the primary point stands in. Logos are M2.
+  - **Acceptance:**
+    - All 103 events and every accomplice are placed. Bhopal's tombstone projects onto Bhopal.
+    - The DC cluster is navigable; clicking opens the right card with all accomplices lit.
+    - No marker jitter from orbit down to 1 km.
+    - Draw calls stay flat.
+  - *Done 2026-10-19.* The modules are `placement.ts`, `markers.ts`, `lines.ts` (now `createLineLayer`) and `ui/sourceCard.ts`. `npm run earth:markers` checks:
+    - 103 primaries and 284 accomplices, each with its arc;
+    - placement round-trip < 1 mm;
+    - minimum gap 121 m (fanning is global and sequential; per-group spirals collided);
+    - largest primary shift 364 m.
+  - Verified in captures:
+    - The Bhopal click opens the right card with its arcs lit.
+    - The Capitol cluster reads "23" at orbit and is a navigable field of stones at 120 m.
+    - Orbit costs +6 draws.
+    - Instances are eye-relative in doubles, so there is no f32 path to jitter.
+  - **Journalism call:** the 14 events with no count in the corpus stand **still** rather than pulsing slowest, because unknown is not small. Their card says "Count not established in the sources". They include the Gaza blockade, the Xinjiang camps and PFAS. This is a doctrine-level call, so confirm it or overrule it.
+  - Fixes found on the way:
+    - Accomplices below ~22 px were all ink, so the forms got broader, the minimums larger and the ink 1.0 px.
+    - Night-side stones need their own ramp floor.
+    - A sub-pixel arc width rasterized into dashes.
+    - Stones lean 0.7 toward a steep camera, so an upright slab doesn't read as a bar from orbit.
+  - **Open:**
+    - Lighting accomplices on *approach* (D-011 wording); selection does it now.
+    - Polygon/polyline extents.
+    - Logos (M2).
+    - `GlobeControls` spike (M1.3); it needs your hands on it.
 
 **M1.5 Witness skeleton.**
 - [ ] Ground scene at Bhopal.

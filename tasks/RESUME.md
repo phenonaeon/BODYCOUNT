@@ -2,6 +2,11 @@
 
 *Last session: 2026-10-19. The plan is tasks/todo.md v0.3; decisions run through D-019.*
 
+## 2026-10-19 (later) — M1.4 tombstones + source cards built; the user approved the globe look
+- Earth bench now carries the whole corpus: 103 tombstones, 284 accomplices, faint arcs, click → card, and the Capitol cluster. Details and open items are in todo.md under the M1.4 sub-plan.
+- **Needs your call:** unquantified events stand still (no pulse).
+- Next: M1.5 witness skeleton (ground scene at Bhopal), or approach-lighting and extents first.
+
 ## 2026-10-19 — M1.3 Earth runtime built (a–f); bench at `/src/dev/earth/index.html`
 - **What's there:** decoders + verified bake (`earth:verify`), WGS84 + floating origin + chunked quadsphere (`earth:precision`), and a toon globe on a coast SDF. Plus surface ink lines (50m/110m), an analytic atmosphere rim/sky, a geodetic orbit controller and horizon culling. Commits 10160d1 → HEAD.
 - **Ink fixes that touch the pile:** the depth-silhouette term was dead since M1.2, because TSL camera uniforms in post bind to the quad camera. It is now live, as a second difference with an asymmetry weight. The ink bench A/B is unchanged, but the gate's pile look will gain same-ID depth lines.
