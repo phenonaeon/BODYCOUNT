@@ -91,10 +91,13 @@
     - `npm run earth:precision` emulates r186's f32 shader modelView. Chunk-local points under the camera jitter 0.047 px at 1 km, against 0.65 px unchunked. A stage-local object at 10 m: 1e-4 px.
     - Finding: r186's `highPrecision` (CPU modelView) cannot serve `InstancedMesh`, so floating origin plus chunking is the only path for the piles.
     - The globe is not a 10 m surface: its chord sag is 80 m. Ground stages carry their own local origin (M1.5).
-  - [ ] **c. Toon globe.** WGS84 ellipsoid mesh with the toon ramp. The mask is unpacked to an R8 texture → land/ocean palette from the style bible. Hard terminator from a sun direction. Globe gets its own ink ID, so the limb inks through the D-018 pass.
+  - [x] **c. Toon globe.** WGS84 ellipsoid mesh with the toon ramp. The mask is unpacked to an R8 texture → land/ocean palette from the style bible. Hard terminator from a sun direction. Globe gets its own ink ID, so the limb inks through the D-018 pass.
+    - *Done 2026-10-19.* `src/scenes/earth/globe.ts` plus the bench at `/src/dev/earth/`. Geography and orientation were checked visually (India, north up). It draws in 385 draws / 786k tris; nothing is culled beyond the horizon yet.
+    - The binary mask stair-stepped at regional zoom (20 km texels). The fill now reads a **coast SDF** baked from the vector coast (4096×2048 R8, 569 KB gzipped). Measured against the true 50m coast it is 0.07 texel at the median and 0.33 at p95 (≈0.7 / 3.3 km).
+    - Known: the limb ink is black on near-black space, so it is invisible until the atmosphere rim (e) gives it something to separate.
   - [ ] **d. Ink lines.** Coastlines and borders as `Line2NodeMaterial` screen-width lines (present in r186), lifted geometrically above the surface: no `polygonOffset` until r187 (#34606). Swap 110m → 50m by altitude, with no pop.
   - [ ] **e. Atmosphere rim.** A flat stylized band shell (fresnel step, palette colour), not scattering. Graphic-dark space, no photo stars (§16).
-  - [ ] **f. Minimal orbit controller** so the bench is navigable. The `GlobeControls` spike stays the separate item below.
+  - [x] **f. Minimal orbit controller** so the bench is navigable. The `GlobeControls` spike stays the separate item below.
   - **Acceptance:**
     - `/src/dev/earth/` renders an inked toon Earth that passes §16, with no photoreal layer.
     - 50m coasts are crisp at regional zoom, with b's four altitudes clean.

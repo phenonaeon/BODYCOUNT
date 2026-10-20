@@ -82,3 +82,37 @@ export function isLand(mask: LandMask, lonDeg: number, latDeg: number): boolean 
   const row = Math.min(mask.height - 1, Math.max(0, Math.floor(((90 - latDeg) / 180) * mask.height)));
   return mask.pixels[row * mask.width + col] === 255;
 }
+
+/** R8 signed distance to the coast (bake: tools/earth/build-vectors.mjs). */
+export interface CoastSdf {
+  readonly width: number;
+  readonly height: number;
+  /** 128 + d * 127 / rangeTexels; land positive, row 0 = north. */
+  readonly texels: Uint8Array;
+  readonly rangeTexels: number;
+}
+
+export function decodeCoastSdf(bytes: ArrayBuffer, width: number, height: number, rangeTexels: number): CoastSdf {
+  if (bytes.byteLength !== width * height) {
+    throw new EarthDataError(`coast SDF: ${bytes.byteLength.toString()} bytes != ${width.toString()}x${height.toString()}`);
+  }
+  return { width, height, texels: new Uint8Array(bytes), rangeTexels };
+}
+
+/** Bilinear signed distance (texels) at lon/lat, sampled as the GPU does (wrapping in lon). */
+export function sampleCoastSdf(sdf: CoastSdf, lonDeg: number, latDeg: number): number {
+  const x = ((lonDeg + 180) / 360) * sdf.width - 0.5;
+  const y = Math.min(sdf.height - 1, Math.max(0, ((90 - latDeg) / 180) * sdf.height - 0.5));
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = x - x0;
+  const fy = y - y0;
+  const y1 = Math.min(sdf.height - 1, y0 + 1);
+  const at = (cx: number, cy: number): number => {
+    const v = sdf.texels[cy * sdf.width + (((cx % sdf.width) + sdf.width) % sdf.width)]!;
+    return ((v - 128) * sdf.rangeTexels) / 127;
+  };
+  const top = at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx;
+  const bottom = at(x0, y1) * (1 - fx) + at(x0 + 1, y1) * fx;
+  return top * (1 - fy) + bottom * fy;
+}

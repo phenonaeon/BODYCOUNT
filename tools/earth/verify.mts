@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decodeBcvl, decodeLandMask, isLand } from '../../src/data/earth/bcvl.ts';
+import { decodeBcvl, decodeCoastSdf, decodeLandMask, isLand, sampleCoastSdf } from '../../src/data/earth/bcvl.ts';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'assets', 'earth');
 const read = (file: string): ArrayBuffer => {
@@ -17,6 +17,7 @@ interface Entry { file: string; polylines: number; points: number }
 const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as {
   tiers: Record<string, { coastline: Entry; borders: Entry }>;
   landMask: { file: string; width: number; height: number; landFraction: number };
+  coastSdf: { file: string; width: number; height: number; rangeTexels: number };
 };
 
 let failures = 0;
@@ -66,6 +67,26 @@ const probes: [string, number, number, boolean][] = [
 for (const [name, lon, lat, land] of probes) {
   check(isLand(mask, lon, lat) === land, `${name} is ${land ? 'land' : 'ocean'}`);
 }
+
+// The globe's coastline is the SDF's zero contour: sampled at every true 50m
+// coast vertex it should read ~0. Report error in texels and kilometres.
+const cs = manifest.coastSdf;
+const sdf = decodeCoastSdf(read(cs.file), cs.width, cs.height, cs.rangeTexels);
+const coast50 = decodeBcvl(read(manifest.tiers['50m']!.coastline.file), 'coast50');
+const errs: number[] = [];
+for (let k = 0; k < coast50.lonLat.length; k += 2) {
+  const lat = coast50.lonLat[k + 1]!;
+  if (Math.abs(lat) > 85) continue; // texels degenerate toward the poles
+  errs.push(Math.abs(sampleCoastSdf(sdf, coast50.lonLat[k]!, lat)));
+}
+errs.sort((a, b) => a - b);
+const pct = (q: number): number => errs[Math.floor(q * (errs.length - 1))]!;
+const kmPerTexel = 40075 / cs.width;
+console.log(`info SDF coast error over ${errs.length} vertices: median ${pct(0.5).toFixed(3)}, p95 ${pct(0.95).toFixed(3)}, p99 ${pct(0.99).toFixed(3)} texels (${kmPerTexel.toFixed(1)} km/texel at equator)`);
+check(pct(0.95) < 0.35, `SDF zero contour within 0.35 texel of the true coast at p95 (${(pct(0.95) * kmPerTexel).toFixed(2)} km)`);
+let sdfLand = 0;
+for (const v of sdf.texels) if (v >= 128) sdfLand++;
+check(Math.abs(sdfLand / sdf.texels.length - mask.landFraction) < 0.002, `SDF sign agrees with mask (${((sdfLand / sdf.texels.length) * 100).toFixed(2)}% of pixels)`);
 
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);

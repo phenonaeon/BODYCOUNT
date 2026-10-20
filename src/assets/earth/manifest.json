@@ -37,5 +37,13 @@
     "height": 1024,
     "source": "land-50m",
     "landFraction": 0.3314
+  },
+  "coastSdf": {
+    "file": "coast-sdf-4096x2048.bin",
+    "width": 4096,
+    "height": 2048,
+    "source": "land-50m",
+    "rangeTexels": 4,
+    "encoding": "R8: 128 + d * 127 / rangeTexels, d = signed texel distance to coast, land positive, row 0 = north"
   }
 }
