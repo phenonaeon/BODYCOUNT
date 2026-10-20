@@ -14,7 +14,8 @@
     "validate-data": "node tools/data/validate.mjs",
     "gate:build": "vite build src/dev/gate --outDir ../../../.gate-dist --emptyOutDir",
     "earth:build": "node tools/earth/build-vectors.mjs",
-    "earth:verify": "node tools/earth/verify.mts"
+    "earth:verify": "node tools/earth/verify.mts",
+    "earth:precision": "node tools/earth/precision.mts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.20.0",

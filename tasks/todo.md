@@ -85,8 +85,12 @@
 - **M1.3 runtime plan (2026-10-19; pile physics parked at user request).** Built on a dev bench, `src/dev/earth/`, like the gate and ink benches, then promoted to `src/scenes/earth/`.
   - [x] **a. Decoders.** `src/data/earth/bcvl.ts`: BCVL v1 polylines and the 1-bit mask. Hard-fail on bad magic, version, non-monotonic offsets or a size mismatch. Verified against `manifest.json` counts and the 28.8% land figure.
     - *Done 2026-10-19.* `npm run earth:verify` checks manifest counts, the cos-weighted land area and 10 land/ocean probes. It caught two bake bugs, now fixed (`planarEdges`): the Antarctic cap was ocean, and Chukotka's rows mis-filled. The mask now matches the vector area to 0.05% of the sphere.
-  - [ ] **b. Precision frame (D-015).** `src/camera/frame.ts`: WGS84 geodetic → ECEF in doubles. Camera fixed at the origin; the world group is re-offset by −cameraECEF every frame. Renderer `reversedDepthBuffer: true`.
+  - [x] **b. Precision frame (D-015).** `src/camera/frame.ts`: WGS84 geodetic → ECEF in doubles. Camera fixed at the origin; the world group is re-offset by −cameraECEF every frame. Renderer `reversedDepthBuffer: true`.
     - Boundary test: no vertex jitter or depth fighting at 40,000 km, 100 km, 1 km and 10 m altitude.
+    - *Done 2026-10-19.* `src/camera/geodesy.ts` (WGS84, nm round-trip), `floatingOrigin.ts`, and a chunked quadsphere in `src/scenes/earth/quadsphere.ts` (384 chunks, local f32 coordinates).
+    - `npm run earth:precision` emulates r186's f32 shader modelView. Chunk-local points under the camera jitter 0.047 px at 1 km, against 0.65 px unchunked. A stage-local object at 10 m: 1e-4 px.
+    - Finding: r186's `highPrecision` (CPU modelView) cannot serve `InstancedMesh`, so floating origin plus chunking is the only path for the piles.
+    - The globe is not a 10 m surface: its chord sag is 80 m. Ground stages carry their own local origin (M1.5).
   - [ ] **c. Toon globe.** WGS84 ellipsoid mesh with the toon ramp. The mask is unpacked to an R8 texture → land/ocean palette from the style bible. Hard terminator from a sun direction. Globe gets its own ink ID, so the limb inks through the D-018 pass.
   - [ ] **d. Ink lines.** Coastlines and borders as `Line2NodeMaterial` screen-width lines (present in r186), lifted geometrically above the surface: no `polygonOffset` until r187 (#34606). Swap 110m → 50m by altitude, with no pop.
   - [ ] **e. Atmosphere rim.** A flat stylized band shell (fresnel step, palette colour), not scattering. Graphic-dark space, no photo stars (§16).
