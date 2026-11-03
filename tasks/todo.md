@@ -217,6 +217,11 @@
     - Text equivalents for all 103 events derive from corpus fields only, with every accomplice and source named; unknown counts use D-020's wording.
     - Corpus central total 1,816,114,332 over 89 counted events; the 14 uncounted events are listed, never summed as 0.
     - **Not wired yet:** `createSiteIndex`, `mountJournalismControls` and reduced motion into the scenes; there is no router for the methodology page.
+    - *Earth bench wired 2026-11-03 (3a92930, unverified in a browser or screen reader):*
+      - Content note, Pause / Show as number / Exit to orbit, a site index (same `select` as a click; tracks visited), and a number view (selected + cumulative over visited) in still and number modes; `?motion=`.
+      - Reduced motion stops pulse and quiver through the pure `markerMotion.ts`. **Provisional:** uncounted stones hold a static 0.1 rad roll (`STILL_UNCOUNTED_TILT`) pending your ruling.
+      - Keyboard globe camera (`orbitKeys.ts`): arrows pan 10% of the view (cap 10°), +/- zoom 1.25×, only when the globe or nothing is focused.
+      - Open: SC 2.1.4 for +/- and 1-5 when nothing is focused; tilt/heading keys; whether a site-index pick should fly the camera.
     - **Needs your words (13 items) and 2 rulings:** see `tasks/journalism-a11y-2026-11-03.md`. The rulings are how still mode marks an unknown count (the quiver is motion), and whether to offer full motion under OS reduced-motion.
 - [ ] **Accessibility to WCAG 2.2 AA:**
   - reduced-motion mode (static settled pile or ring + the count)
