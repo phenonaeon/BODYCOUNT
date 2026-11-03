@@ -81,6 +81,7 @@
     - Gate: `?freeze=1` (opt-in; the default run is unchanged), with `freezeSpeed/Spin/Hold/Age` overrides. Metrics count frozen bodies at speed 0. HUD shows frozen count / active bodies / step ms. `__gate.freezeStats()`. Every autorun snapshot carries `msPerStep` (GPU-complete) and `frozenRagdolls`, so `__gateReport.log` is the cost-vs-frozen curve.
     - Known side effects with freeze on: frozen bodies do not compress (the compression note says so), and poke can only hit active bodies.
   - **Acceptance (user, GPU):** run `?auto=1` and `?auto=1&freeze=1` and compare `__gateReport.log` msPerStep against frozenRagdolls. Pass = ms/step falls as the frozen count rises, and all three verdicts still pass. If ms/step stays flat, the cost is broadphase or contacts, which moves the work to M1.1e.
+  - *Run 2026-11-03 (laptop):* all three verdicts PASS, but **ms/step is flat** (34.3 at 470 of 500 frozen vs 35–39 unfrozen). Cause is not broadphase: step cost on this GPU is dispatch latency, independent of body count (research §6). Freeze stays as the entry to the shell.
 - [ ] **e. Active shell over frozen core** (needed before the counts exceed the active budget): the heightfield collider, angle-of-repose relaxation and re-promotion on impact (research §2, §4).
   - *Built 2026-11-03 (309d32c, e82d674; cloud, no GPU): the pure layer is node-tested (`npm run physics:shell`, 56 checks, in CI); the gate wiring has not run.*
     - `src/physics/pile/{heightfield,relax,columns}.ts` and `src/physics/avbd/ragdollShape.ts`. `addRagdollAtPoses` re-adds a ragdoll with explicit joint rests, so it keeps its bend. `PileSolver.remove/place`.
@@ -89,6 +90,9 @@
     - Untuned defaults: 0.4 m cells, 5 cm step, repose 35° over 0.8 m (no three-avbd figure yet), cap 4 per call.
     - Design and open checks: `tasks/shell-design-2026-11-03.md`.
   - **Acceptance (user, GPU):** compare `?auto=1&shell=1` with `?auto=1&freeze=1`. Pass = ms/step tracks the active shell, not the total, all three verdicts still pass, and slabs/re-promotions read as bodies, not steps.
+  - *Run 2026-11-03 (laptop): FAIL, two causes (research §6).*
+    1. **Cost: three-avbd 0.3.0's colour cap ratchets** to 42–64 on bodies born in contact (re-promotions), so ms/step climbs to ~180. One colour-state reset dropped it to 27–29 ms, below baseline. **Fix choice needed** (WGSL patch vs PileSolver reset).
+    2. **Churn: the shell does not converge.** Re-promotions keep coming (140 by t=24 s, 957 cells queued, max lift 4.0 m), so the pile never settles. Untuned (cell, repose 35°, impact rule); look after the cost fix.
 - **Fail path:** fix the fork per research §1 (per-colour active lists, batched submits).
 
 **M1.2 Cel + ink pipeline (D-018).**
@@ -205,6 +209,7 @@
   - Handoff to the pile as posed ragdolls (`physics/rapier/handoff.ts`): each part keeps its own velocity and spin. The trigger surface is max(cone, real-pile height grid). Freeze tier on by default.
   - HUD "1 body = 41 deaths"; eye-height camera 48 m south.
   - `witness:test` now 116 checks. The layout is checked against `avbd/ragdollShape.ts`, the canonical table since M1.1e.
+  - *Boot 2026-11-03 (laptop):* clean, no GPU errors; at t=17 s: 67 released, 44 promoted, Rapier 1.1 ms, max pile impact 18 m/s, resident max 1.99 m/s, **pile step 82 ms at 380 active** (likely the M1.1e colour ratchet; rerun after that fix). Full run not completed.
   - **Needs you (GPU):** an `?auto=1` run. Record handoff max impact / pose turn / anchor gap, pile `maxResidentSpeed` (the 20 m/s bombardment probe), step ms and Rapier ms. Then look at flight → landing under ink.
   - Open:
     - Q8, the flight pose as plastic rest. `PileSolver.JointDesc.rest` now exists (M1.1e), so `addPosedRagdoll` could pass `restBetween` once you rule.

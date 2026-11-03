@@ -25,7 +25,7 @@ import { createInkPipeline, setInkId } from '../../render/ink';
 import { createToonMaterial, createToonRamp } from '../../render/toon';
 import { syncViewport } from '../../render/viewport';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { PILE_DEFAULTS, PileSolver, type Body, type BodyReadback, type Joint } from '../../physics/avbd/solver';
+import { PILE_DEFAULTS, PileSolver, type Body, type BodyReadback, type Joint, type StepProfile } from '../../physics/avbd/solver';
 import { BODIES_PER_RAGDOLL, RAGDOLL_PARTS, addRagdoll, type Ragdoll } from '../../physics/avbd/ragdoll';
 import { FreezeTracker, freezeRecord, recordPosition, type FreezeRule, type FrozenRecord } from '../../physics/avbd/freeze';
 import { centredGrid } from '../../physics/pile/heightfield.ts';
@@ -123,6 +123,8 @@ interface GateDriver {
   freezeStats: () => { rule: Readonly<FreezeRule>; frozenRagdolls: number; still: number; age: number; activeRagdolls: number } | null;
   /** Active-shell counts; null when `?shell=1` is off. */
   shellStats: () => ShellStats | null;
+  /** GPU ms by phase for the next step, with the solver state behind it. */
+  profile: () => Promise<StepProfile>;
   tune: PileSolver['tune'];
 }
 
@@ -603,6 +605,7 @@ async function main(): Promise<void> {
     state: () => ({ ...snapshot(), verdicts: { ...verdicts }, ragdolls: ragdollsSpawned }),
     tune: (t) => solver.tune(t),
     shellStats: () => shell?.stats() ?? null,
+    profile: () => solver.profileStep(),
     freezeStats: () => {
       if (!freezer) return null;
       const records = [...frozen.values()];

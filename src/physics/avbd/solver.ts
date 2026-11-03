@@ -74,6 +74,41 @@ export interface JointDesc {
   rest?: Quat;
 }
 
+/** One step's GPU cost by phase and the solver state behind it (`PileSolver.profileStep`). */
+export interface StepProfile {
+  /** GPU ms: total, collision, adjacency, coloring, solve; null without timestamp-query. */
+  phases: Record<string, number> | null;
+  bodies: number;
+  joints: number;
+  colorCap: number;
+  cellSize: number;
+  largeBodies: number;
+  pairCapacity: number;
+  /** The last step's counts: colours in use, colouring clashes, pairs, manifolds, contacts. */
+  counters: StepCounters;
+}
+
+export interface StepCounters {
+  colors: number;
+  clashes: number;
+  pairs: number;
+  manifolds: number;
+  contacts: number;
+  overflow: number;
+}
+
+interface GpuSolverInternals {
+  timing: unknown;
+  profileNextStep(callback: (profile: Record<string, number>) => void): void;
+  bodyCount: number;
+  jointCount: number;
+  colorCap: number;
+  cellSize: number;
+  largeCount: number;
+  pairCapacity: number;
+  readCounters(): Promise<StepCounters>;
+}
+
 export class PileSolver {
   private constructor(private readonly world: World) {}
 
@@ -190,6 +225,30 @@ export class PileSolver {
       velocity: body.velocity,
       angularVelocity: body.angularVelocity,
     }));
+  }
+
+  /**
+   * GPU ms per phase of the next step (needs `timestamp-query`; null without it), with
+   * the broadphase and colouring state that set that step's cost. Instrumentation only.
+   */
+  async profileStep(): Promise<StepProfile> {
+    // three-avbd 0.3.0 keeps these on its internal GPU solver; no public API.
+    const gpu = (this.world as unknown as { solver: GpuSolverInternals }).solver;
+    const phases = await new Promise<Record<string, number> | null>((resolve) => {
+      if (!gpu.timing) return resolve(null);
+      gpu.profileNextStep(resolve);
+      this.world.step();
+    });
+    return {
+      phases,
+      bodies: gpu.bodyCount,
+      joints: gpu.jointCount,
+      colorCap: gpu.colorCap,
+      cellSize: gpu.cellSize,
+      largeBodies: gpu.largeCount,
+      pairCapacity: gpu.pairCapacity,
+      counters: await gpu.readCounters(),
+    };
   }
 
   /** Reads the joints (Joint.bend and Joint.force become fresh). Instrumentation only. */

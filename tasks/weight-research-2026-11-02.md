@@ -135,3 +135,32 @@ was probably not on npm yet. The cloud session could not reach npm to check. We 
   throws on removed bodies. Our wrapper uses `set` with partial fields already (`setBodyState`),
   which is 0.4 semantics; in 0.3 omitted fields come from the last read. Check this when upgrading.
 - Upgrade when it is on npm. The gate is the regression check.
+
+## 6. Measured 2026-11-03 on the dev laptop: freeze, shell, and the colour-cap ratchet
+Local GPU session after the cloud session. Tools: `__gate.profile()` (new; `PileSolver.profileStep()`, per-phase GPU ms via three-avbd's timestamp queries, plus colour cap and counters).
+
+**Gate runs (500 ragdolls, yield 40):**
+
+| Run | Verdicts | ms/step (GPU-complete wall) |
+|---|---|---|
+| `?auto=1` | settle/poke/compression PASS (99.7% settled, max 0.34 m/s, 5.30 m) | 35–39 at 5,000 active; 48 → 62 during compression (6,000) |
+| `?auto=1&freeze=1` | all PASS (100% settled, max 0.17 m/s) | **34.3 at 300 active / 470 frozen**: flat. Poke and compression are near-vacuous (only active bodies can be poked; frozen do not compress). |
+| `?auto=1&shell=1` | stopped at t=24, would time out | **rises with the slab count**: 37 → 134 → 181 ms while active falls to ~600. Re-promotions keep coming (140 by t=24, 957 cells queued, max lift 4.0 m). |
+
+**Why freeze saves nothing on this GPU:** per-step cost is latency, not throughput. 900 bodies step in the same ~35 ms wall as 5,000 (probe). GPU time is 13–22 ms; the rest is encode/submit, which scales with the number of dispatches (iterations × (colour cap + 1)), not bodies.
+
+**Why the shell gets *more* expensive: three-avbd 0.3.0's colour cap ratchets.** Measured in the shell gate at t=9.5: cap 42, colours in use dense 0–6, then single stragglers at 11, 16, 21, 26, 36 (spacing 5 = COLOR_SPARE + 2). Mechanism (source, `avbd2d/gpu/wgsl-topology` colorCount + `GpuSolver3D.adapt`):
+- A dynamic body still uncoloured at count time gets `colorCap − 1`, so "used" = cap and `adapt` grows the cap to used + 5.
+- That fallback colour is written to the persistent colour state and kept: `colorCompact` lowers a colour only for a local priority maximum, so a straggler with neighbours stays high.
+- "Used" stays at the straggler, so the shrink rule (used + 5 < cap for three reads) never fires. The cap climbs to MAX_COLORS (64) and each colour costs a dispatch per iteration.
+- Fed by bodies born in contact: re-promotions every 30 steps here; likely also the compression wave's 1,000 bodies and the witness bench's handoffs (unverified; witness showed 82 ms/step at 380 active bodies).
+- Not reproduced in an isolated probe (90 ragdolls on 1,318 slabs, 8 reborn in place every 30 steps: cap stayed 10–12). It needs the gate's density and simultaneous births.
+
+**Causal check:** in the paused shell gate (cap 42, 118 ms/step), writing NO_COLOR over both colour-state halves and setting cap 12 / rounds 16 gave 41.6 → 27–29 ms/step, cap settling at 9 with 6 used and 0 clashes. **With the ratchet removed, the shell is cheaper than the baseline** (≈28 vs ≈35 ms).
+
+**Slabs themselves are cheap:** 1,318 fixed slabs + 90 ragdolls step at 37 ms vs 36 ms without (probe); fixed–fixed pairs are rejected in `testPair`.
+
+**Fix options (decision needed):**
+1. Patch three-avbd 0.3.0's WGSL (patch-package): the `cap − 1` fallback colours only this step's bucket and leaves the persistent state NO_COLOR, so the body is recoloured next step. Root-cause fix; report upstream with this repro.
+2. Workaround in `PileSolver`: reset colour state and cap after each batch of adds (one internal `writeBuffer`; costs one full recolouring, ~0.5 ms).
+3. Wait for 0.4.0 (not on npm as of 2026-11-03; unknown whether it changes this).

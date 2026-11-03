@@ -2,6 +2,15 @@
 
 *Last session: 2026-11-03. The plan is tasks/todo.md v0.3; decisions run through D-021.*
 
+## 2026-11-03 (later) — local GPU session: cloud branch merged, gate verdicts, colour-cap ratchet
+- `claude/busy-archimedes-5ut3w9` fast-forwarded into `main` (31 commits). Locally green: typecheck, lint, all 9 node suites.
+- **M1.1d freeze:** verdicts PASS, ms/step **flat** (34 at 470/500 frozen). Step cost here is dispatch latency, not bodies.
+- **M1.1e shell: FAIL.** ms/step climbs to ~180 as slabs grow. Root cause: **three-avbd 0.3.0's colour cap ratchets** (uncoloured newborns get cap−1, keep it, cap never shrinks). One colour reset: 118 → 28 ms, below baseline. Separately the shell churns (re-promotions never stop, lifts to 4 m). Details: research §6.
+- New instrument: `__gate.profile()` (`PileSolver.profileStep()`): GPU ms per phase, colour cap, counters.
+- Witness, ring and earth benches boot clean. Witness pile step is 82 ms at 380 active (probably the same ratchet).
+- **Next, needs you:** pick the ratchet fix (research §6: WGSL patch, or PileSolver reset). Then rerun shell + witness; then shell tuning.
+- Still yours: M1.1c look pass, earth approach radii / extents look, journalism words (13) and rulings, the witness and ring questions.
+
 ## 2026-11-03 — cloud session: M1.1b, M1.1d code, M1.4 approach lighting
 **Environment:** cloud, no GPU and no npm registry (DNS blocked), so no `node_modules` and no browser runs. GitHub works. **CI now runs on `claude/**` pushes** and is the typecheck/lint/build check for cloud sessions. Every commit below is CI-green, and the node checks (`earth:*`, `physics:freeze`) also ran locally.
 
