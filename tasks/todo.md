@@ -181,7 +181,8 @@
     - Stones lean 0.7 toward a steep camera, so an upright slab doesn't read as a bar from orbit.
   - **Open:**
     - ~~Lighting accomplices on *approach* (D-011 wording)~~ *done 2026-11-03*: `approachedEvent()` in `placement.ts` (enter at 250 km, exit at 350 km). The bench lights the clicked event, else the approached one, and opens no card on approach. Tested in `earth:markers`. **The radii need your eye.**
-    - Polygon/polyline extents.
+    - ~~Polygon/polyline extents~~ *built 2026-11-03 (5dc2663, unverified in a browser)*: `src/scenes/earth/extents.ts` (pure; `npm run earth:extents`, in CI) and `extentLayer.ts`. 51 polygons and 9 polylines are drawn as ink outlines, faint always and bright with the lit (clicked or approached) event. Polygon edges follow lon/lat (they are boxes), polylines follow great circles, and antimeridian crossings are resolved by the `gps` centroid. Debug hook `__earth.extents`. `LineLayer.dispose()` also fixes the old lit-arc geometry leak. **Needs your eye:** faint vs lit colours, orbit clutter from the big boxes (WWII, Mongol conquests), draw cost at regional zoom. Outlines only, no fill.
+    - **Corpus findings (editorial, not fixed):** all 51 polygons are listed clockwise but the schema says CCW (fix one or the other). `atlantic-slave-trade`'s 4-vertex polyline reads as one route Gold Coast → Loango → Caribbean → Brazil, which is probably two origins and two destinations. `gps` is off the polyline midpoint for `us-transcontinental-railroad` (108 km) and `cancer-alley` (51 km). `wwii` has a 200°-wide edge (read as written). 5 event pairs share identical extents (neom, congo-free-state/second-congo-war, gaza, yemen, european-heat).
     - Logos (M2).
     - `GlobeControls` spike (M1.3); it needs your hands on it.
 
