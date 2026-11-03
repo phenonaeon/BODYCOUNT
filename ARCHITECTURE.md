@@ -23,7 +23,7 @@ TSL toon node, depth+normal post-process outline, palette texture system, perf H
 ### `physics/`
 Two physics worlds live here:
 - `physics/rapier/` — CPU rigid bodies for tombstones, environment, hero ragdoll in flight, camera collider.
-- `physics/avbd/` — WebGPU compute solver for the pile and any settled bodies. `solver.ts` (`PileSolver`, `requestSolverDevice`) is the **only** entry point; nothing outside `physics/avbd/` imports `upstream/`. `upstream/` is the vendored `jure/webphysics` @ `96b043c` (MIT, see its `LICENSE.md`), conformed to our strict TS and owned by us (D-017). The renderer must be built on the device from `requestSolverDevice()` (needs 10 storage buffers/stage). WebGPU-only by construction: the broad phase drives the raw `GPUDevice`, so it cannot run under three's WebGL2 fallback.
+- `physics/avbd/` — WebGPU pile solver on `three-avbd` (D-021). `solver.ts` (`PileSolver`) is the **only** module that imports `three-avbd`; `ragdoll.ts` builds the 10-segment ragdoll with plastic joints (D-019). WebGPU-only: there is no WebGL2 path; the fallback stays Jolt-on-CPU (D-017 §4).
 - Promotion logic between the two worlds lives in `physics/promotion.ts`.
 
 ### `camera/`

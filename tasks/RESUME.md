@@ -1,6 +1,13 @@
 # RESUME — pick up here
 
-*Last session: 2026-11-02. The plan is tasks/todo.md v0.3; decisions run through D-020.*
+*Last session: 2026-11-03. The plan is tasks/todo.md v0.3; decisions run through D-021.*
+
+## 2026-11-03 — M1.1a done, M1.1b done
+- **M1.1a** (3df7560): `PileSolver` over three-avbd, gate ported. Settle/poke/compression PASS on the laptop.
+- **M1.1b**: fork deleted (`src/physics/avbd/upstream/`, dead `ragdollLimits.ts`). Delete your local `tools/vendor/` clone by hand (gitignored).
+- **Not verified this session:** typecheck/lint. The cloud env could not reach registry.npmjs.org, so no `node_modules`. Static check: no remaining imports of the deleted files. CI is the check.
+- **NEXT: M1.1c** — look pass with the user: D-019 yield force under ink (15–40), visible tab, gate at `/src/dev/gate/index.html`. Needs the user's GPU and eye. Then M1.1d freeze tier (doable without the user).
+- Open from M1.1a: `three-avbd` is `^0.3.0`, not pinned; check 0.4.0 on GitHub vs npm.
 
 ## 2026-11-02 — physics resumed: run C says the joint-limit fix holds
 - Hygiene first: pushed, CI green again, three r187 (see todo watchlist).

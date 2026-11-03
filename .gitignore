@@ -55,8 +55,7 @@ desktop.ini
 *.heapprofile
 .gstack/
 
-# vendored reference clones (own nested git; gate spike lives on the
-# clone's bodycount-gate branch; clean vendor lands in src/physics/avbd)
+# old webphysics reference clone (retired by D-021/M1.1b)
 /tools/vendor/
 
 # frozen gate builds for regression runs

@@ -68,8 +68,10 @@
 **M1.1 Solver swap + settle layer (D-021, supersedes the island-sleep plan).** The remaining physics risk. Spike numbers are in tasks/weight-research-2026-11-02.md.
 - [x] *(old plan, done on the fork, kept for history)* island sleep, D-019 swing/twist limits, damping. Gate run C on 2026-11-02 showed the limit fix holds, but sleep saves no compute.
 - [x] Spike: the gate pile on three-avbd (`src/dev/spike-avbd/`). 1 substep, plastic yield 40: 100% settled at t=9.5, 30–36 ms/step on the laptop vs ~400 ms on the fork.
-- [ ] **a. Swap.** `PileSolver` wraps three-avbd (pinned version; check 0.4.0 from GitHub against npm's 0.3.0). Port the gate harness and its probes (outliers, settle verdict, poke, compression) to it. Draw through BodyMesh or our toon/ink materials with per-ragdoll ink IDs. Strict typecheck + lint stay green.
-- [ ] **b. Retire the fork.** Delete `src/physics/avbd/upstream/` and `tools/vendor/` (415 MB). The patches stay in git history.
+- [x] **a. Swap.** `PileSolver` wraps three-avbd (pinned version; check 0.4.0 from GitHub against npm's 0.3.0). Port the gate harness and its probes (outliers, settle verdict, poke, compression) to it. Draw through BodyMesh or our toon/ink materials with per-ragdoll ink IDs. Strict typecheck + lint stay green.
+  - *Done 2026-11-02 (3df7560).* Gate on the laptop: settle PASS (99.7% settled, max 0.34 m/s, pile 5.3 m), poke PASS, compression PASS; 716 of 4800 limb joints bent >30°.
+- [x] **b. Retire the fork.** Delete `src/physics/avbd/upstream/` and `tools/vendor/` (415 MB). The patches stay in git history.
+  - *Done 2026-11-03.* `upstream/` and the dead `ragdollLimits.ts` (D-019 now rides on plastic joints) removed; eslint ignore and ARCHITECTURE updated. `tools/vendor/` is gitignored, so delete any local clone by hand.
 - [ ] **c. Look pass with the user.** Pick the D-019 yield force under ink (start in 15–40). Damping only if the soft end won't settle. This replaces the old 1.E.10 watch: heavy, uncanny bend, never comic.
 - [ ] **d. Freeze tier.** Settled ragdolls leave the solver as static records (ID, pose, transform) and render instanced. Freeze rule: below speed for T seconds, or past an age cap. The gate measures solver cost flat as the frozen count grows.
 - [ ] **e. Active shell over frozen core** (needed before the counts exceed the active budget): the heightfield collider, angle-of-repose relaxation and re-promotion on impact (research §2, §4).
