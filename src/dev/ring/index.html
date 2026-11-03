@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BODYCOUNT ring bench</title>
+    <style>
+      body { margin: 0; overflow: hidden; background: #07080c; font-family: ui-monospace, monospace; }
+      canvas { display: block; touch-action: none; }
+      #ring-hud {
+        position: fixed; top: 8px; left: 8px; z-index: 10; padding: 6px 10px; white-space: pre;
+        background: rgba(10, 10, 14, 0.8); color: #e8e3d6; font-size: 12px; border-radius: 3px;
+      }
+      #ring-controls {
+        position: fixed; bottom: 12px; left: 12px; right: 12px; z-index: 10; display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+        padding: 8px 12px; background: rgba(10, 10, 14, 0.85); color: #e8e3d6; font-size: 12px; border-radius: 3px;
+      }
+      #ring-controls input[type='range'] { width: min(420px, 50vw); }
+      #ring-controls button { font: inherit; background: #e9e2d0; color: #141414; border: 1px solid #0b0b0e; cursor: pointer; }
+      #ring-legend {
+        position: fixed; top: 12px; right: 12px; z-index: 20; width: min(380px, calc(100vw - 32px));
+        max-height: calc(100vh - 110px); overflow: auto; padding: 12px 14px; box-sizing: border-box;
+        background: #e9e2d0; color: #141414; border: 2px solid #0b0b0e; font: 12px/1.45 ui-monospace, monospace;
+      }
+      #ring-legend h2 { margin: 0 0 6px; font-size: 14px; }
+      #ring-legend h3 { margin: 10px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+      #ring-legend .bar { position: relative; height: 18px; margin: 6px 0 16px; background: #d6ceb8; border: 1px solid #0b0b0e; }
+      #ring-legend .bar span { position: absolute; top: 0; bottom: 0; background: #8a2f2a; border-right: 1px solid #e9e2d0; }
+      #ring-legend .bar i { position: absolute; top: 18px; font-style: normal; font-size: 9px; transform: translateX(-50%); color: #444; }
+      #ring-legend ol, #ring-legend ul { margin: 0; padding-left: 18px; }
+      #ring-legend .unknown { color: #444; }
+    </style>
+  </head>
+  <body>
+    <div id="ring-hud">ring bench — loading</div>
+    <div id="ring-legend"></div>
+    <div id="ring-controls">
+      <label>events visited <input id="visited" type="range" min="0" max="1" value="0" step="1" /> <b id="visited-n">0</b></label>
+      <label>time × <input id="speed" type="range" min="0" max="3" value="1.78" step="0.01" /> <b id="speed-n">60</b></label>
+      <button id="view-orbit">orbit view</button>
+      <button id="view-follow">ride with the ring</button>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
