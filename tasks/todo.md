@@ -256,7 +256,8 @@
     - `src/ui/{sourceCard,methodology,controls,motion,numberView,siteIndex,dom}.ts`. The source card is now a non-modal dialog with focus in/out and Escape; its API is unchanged.
     - Text equivalents for all 103 events derive from corpus fields only, with every accomplice and source named; unknown counts use D-020's wording.
     - Corpus central total 1,816,114,332 over 89 counted events; the 14 uncounted events are listed, never summed as 0.
-    - **Not wired yet:** `createSiteIndex`, `mountJournalismControls` and reduced motion into the scenes; there is no router for the methodology page.
+    - **Not wired yet:** `createSiteIndex`, `mountJournalismControls` and reduced motion into the scenes.
+    - *Methodology page 2026-11-03 (D-023 proposed: plain multi-page link, no router):* `src/pages/methodology/` is a second build input. `mountJournalismControls({ methodologyHref })` adds the link. Checked in a browser (dev and built): desktop, 320 px, 200 %, keyboard, contrast. Not checked with a screen reader.
     - *Earth bench wired 2026-11-03 (3a92930, unverified in a browser or screen reader):*
       - Content note, Pause / Show as number / Exit to orbit, a site index (same `select` as a click; tracks visited), and a number view (selected + cumulative over visited) in still and number modes; `?motion=`.
       - Reduced motion stops pulse and quiver through the pure `markerMotion.ts`. **Provisional:** uncounted stones hold a static 0.1 rad roll (`STILL_UNCOUNTED_TILT`) pending your ruling.

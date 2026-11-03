@@ -4,6 +4,33 @@ Load-bearing technical decisions. One entry per decision. Each entry: **what**, 
 
 ---
 
+## D-023 — The methodology page is its own HTML page, reached by a plain link; no router
+**Date:** 2026-11-03
+**Status:** proposed (the user rules)
+
+**Decision.** The methodology + corrections page is a standalone page, `src/pages/methodology/index.html`. Vite builds it as a second `build.rollupOptions.input` beside `index.html`. Scenes reach it through an ordinary `<a href>`: `mountJournalismControls({ …, methodologyHref })`, with the href from `methodologyHref(import.meta.env.BASE_URL)` in `src/pages/methodology/route.ts`. The URL is `/src/pages/methodology/index.html` in both dev and build, because a multi-page build keeps each input's path. No router and no dependency.
+
+**Why.**
+- **The page is a document, not app state.** It has no canvas and no WebGPU, and nothing in it depends on the scene the reader came from.
+- **A real URL per page.** A corrections log must be linkable and citable. The same holds for each section (`#counts`, `#corrections-log`).
+- **The browser already does the accessibility work.** A page load announces the new title and puts focus and the reading position at the top. Back, history and bookmarks work. A client-side route has to rebuild all of that by hand: title, focus, scroll and live announcement.
+- **A hash router collides with the page.** The table of contents is made of in-page fragment links (`#scope`, `#counts` …). A hash router would read them as routes.
+- **The page stays light.** Its bundle is the corpus and the page code (≈15 kB plus the shared ≈119 kB corpus chunk). Three.js and the solver never load.
+
+**Cost, accepted.** Following the link leaves the scene, so its state (camera, playback, visited events) is lost. Browser Back reloads the scene. If keeping scene state matters, the scene owner can open the page in a new tab later. That would need a visible "opens in a new tab" cue, and it is not done here.
+
+**Alternatives weighed.**
+- A tiny hash router (`#/methodology`): rejected for the fragment collision and the hand-built focus and title handling above. It also has to tear down and restore a WebGPU scene, which a page load does for free.
+- A History API router: the same costs, plus a server rewrite rule for deep links.
+- An in-scene panel or dialog: rejected. A long document in an overlay is harder to read and to zoom, and it has no URL.
+- A cleaner public URL (`/methodology/`): this needs the HTML at the project root. It is cheap to change later, because `METHODOLOGY_PAGE` is the only place the path is written.
+
+**Build scope.** `npm run build` emits the app entry and this page only. Dev benches stay dev-only, as before. `npm run gate:build` is unchanged: it builds with `src/dev/gate` as the root, so it does not read `vite.config.ts`.
+
+**Reversal cost.** Low. Every link goes through `methodologyHref()`. A router would replace that one function and the second build input.
+
+---
+
 ## D-022 — three-avbd 0.3.0 carries one local patch: fallback colours do not persist (extends D-021 item 1)
 **Date:** 2026-11-03
 **Status:** committed (user ruling: "Patch three-avbd WGSL")

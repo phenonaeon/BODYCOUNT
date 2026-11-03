@@ -13,6 +13,8 @@
 //   - Pause / Play: the label changes with the state. Pausing is the SC 2.2.2
 //     mechanism for the moving witness sequence and ring.
 //   - Show as number: a toggle button (aria-pressed).
+//   - Methodology (optional, `methodologyHref`): a plain link, not a button,
+//     because it navigates (D-023: the methodology page is its own page).
 //   - State changes are announced through a polite status region (SC 4.1.3).
 //   - prefers-reduced-motion is followed live (matchMedia change events)
 //     through the pure resolver in motion.ts; an explicit in-app choice wins.
@@ -27,6 +29,7 @@
 //     onPauseChange: (paused) => witness.setPaused(paused),
 //     onExit: () => router.toGlobe(),
 //     onPresentationChange: (mode) => scene.applyMotionBudget(motionBudget(mode)),
+//     methodologyHref: methodologyHref(import.meta.env.BASE_URL), // src/pages/methodology/route.ts
 //   });
 //   // Read the mode once at start: controls.state.mode.
 //   // When the scene pauses itself (e.g. tab hidden), call controls.setPaused(true).
@@ -55,6 +58,11 @@ export interface ControlsOptions {
   initialPaused?: boolean;
   /** Label for the exit button (default "Exit"). */
   exitLabel?: string;
+  /**
+   * Adds a "Methodology" link after the buttons. Omitted: no link. Use
+   * methodologyHref() from src/pages/methodology/route.ts.
+   */
+  methodologyHref?: string;
 }
 
 export interface ControlsState {
@@ -91,6 +99,7 @@ const MODE_ANNOUNCEMENT: Record<PresentationMode, string> = {
 };
 
 export function mountJournalismControls(parent: HTMLElement, opts: ControlsOptions): ControlsHandle {
+  if (opts.methodologyHref?.trim() === '') throw new Error('mountJournalismControls: methodologyHref is empty');
   const doc = parent.ownerDocument;
   ensureUiStyles(doc);
   const win = doc.defaultView;
@@ -128,6 +137,11 @@ export function mountJournalismControls(parent: HTMLElement, opts: ControlsOptio
   const number = el('button', 'Show as number');
   number.type = 'button';
   bar.append(pause, number, exit);
+  if (opts.methodologyHref !== undefined) {
+    const methodology = el('a', 'Methodology');
+    methodology.href = opts.methodologyHref;
+    bar.appendChild(methodology);
+  }
 
   const status = el('div', undefined, 'bc-sr-only');
   status.setAttribute('role', 'status');

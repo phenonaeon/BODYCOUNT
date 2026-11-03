@@ -48,7 +48,20 @@ The parts of the M2 **Journalism surface** (Q3) and **Accessibility to WCAG 2.2 
    - `onPauseChange` → pause the simulation;
    - `still` → draw the settled pile or ring frame, skip emission and camera flights;
    - `number` → `createNumberView` with `eventNumber(e)` and `cumulativeNumber(events, visitedIds)`.
-3. Methodology route: mount `renderMethodology(..., { corrections: loadCorrections(), events })` on its own page. No router exists yet.
+3. ~~Methodology route~~ done (below). Scenes add the link with `methodologyHref: methodologyHref(import.meta.env.BASE_URL)` from `src/pages/methodology/route.ts`.
+
+## Methodology page (done 2026-11-03, D-023 proposed)
+- **Page:** `src/pages/methodology/index.html` + `main.ts` + `methodology.css`. URL `/src/pages/methodology/index.html` in dev and build. It renders with `publishable: false`, so the 12 TODO-USER blocks show as dashed placeholders, under a draft notice that counts them.
+- **Build:** `vite.config.ts` has a multi-page `build.rollupOptions.input`: `index.html` plus this page. Dev benches stay dev-only. `gate:build` does not read the config.
+- **Routing:** plain links, no router (D-023, for the user to rule).
+- **Controls:** the optional `methodologyHref` adds a "Methodology" `<a>` after the buttons. Omitted, the bar is unchanged. `dom.ts` now stacks the content note and the bar in one fixed column, and the bar wraps, so at 320 px the note is pushed up, not covered.
+- **Corrections table:** inside a focusable `role="region"` named by its caption. At 320 px the table scrolls, not the page.
+- **Tests:** `ui:journalism` adds 17 checks on a minimal fake DOM (`tools/ui/fakeDom.mts`): the route, the build inputs, the controls with and without the link, and the page and table structure.
+- **Browser-verified** (Chromium preview, dev server and `vite preview` of the build):
+  - Desktop 1280 px; reflow at 320 px and at 640 px (200 % zoom), with no horizontal page scroll. Text-only 200 % shows no clipping.
+  - Keyboard: skip link → main → ToC → fragment, the table region scrolls with the arrow keys, and the controls link opens the page with Enter.
+  - Contrast, from browser-resolved colours on every visible text element: minimum 7.06:1 (links). The page focus ring is 7.06:1 and the placeholder border 5.98:1 on paper. The controls link text is 15.2:1 and its focus ring 4.81:1 on the bar.
+- **Not verified:** screen readers; real browser zoom (emulated by viewport width and root font size); Firefox and Safari.
 
 ## Earth bench wiring (done 2026-11-03, unverified in a browser)
 - `src/dev/earth/main.ts` mounts the content note and controls (Pause, Show as number, "Exit to orbit"), the site index, and the number view. `?motion=auto|animated|still|number` sets the initial choice.
