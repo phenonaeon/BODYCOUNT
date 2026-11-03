@@ -22,10 +22,9 @@
   - **Our solver:** a full step on a 5k-body pile is ~400 ms, with 837 GPU submits per step. CPU encode alone is 222 ms; the HUD's "solver 104 ms" covers only the last substep.
   - **three-avbd on the same laptop:** ~4.5× less GPU time per body-iteration and negligible CPU overhead.
   - **The laptop GPU (Maxwell) is ~20–23× slower than a 4090.** Judge perf against the RTX 3060 target, not this machine.
-- **Proposed (awaiting the user's call, would be D-021):**
-  - Replace the webphysics fork with a vendored three-avbd.
-  - Port our D-019 swing/twist limits and damping into it. three-avbd already has plastic `yieldForce` joints, and it has no sleep, which the shell/core freeze replaces anyway.
-  - First spike: our 500-ragdoll gate scene on three-avbd, to answer whether piles need 4 substeps.
+- **ADOPTED: D-021** (the user's ruling after the spike). three-avbd replaces the webphysics fork, plastic joints carry D-019, freezing replaces sleep, 1 substep.
+  - Spike: `src/dev/spike-avbd/` (500 ragdolls, plastic yield 40: 100% settled at t=9.5, 30–36 ms/step).
+  - **NEXT: M1.1a**, the swap behind `PileSolver` plus porting the gate harness. Then M1.1b (delete the fork and `tools/vendor/`), M1.1c (yield-force look pass with the user under ink), M1.1d (freeze tier).
 - HUD "broadphase 13 s" is the async BVH rebuild's wall latency (autorun blocks the main thread for 30 steps per tick), not per-frame cost. Real cost: solver ~105 ms/step at 5,000 bodies on this machine, so t=20 takes ~7 min wall.
 
 ## 2026-10-19 (later) — M1.4 tombstones + source cards built; the user approved the globe look

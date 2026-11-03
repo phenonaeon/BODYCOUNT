@@ -19,7 +19,7 @@
 ## Where things stand (2026-09-23)
 
 - **Phase 0 is done.** Validate, typecheck, lint and build are green. Dependencies are current: three **r186**, rapier **0.20**, vite 8.3, eslint 10.11, 3d-tiles-renderer 0.5.3. Howler was removed (D-016). TypeScript is held at 6.0.3 (see watchlist).
-- **The M0 gate is decided: AVBD viable** (D-014). The gate spike is preserved as a patch series in `tools/perf/m0-gate-spike/`, proven to apply cleanly. **One box is still open: 1.E.10**, the human watch.
+- **The M0 gate is decided: AVBD viable** (D-014). The gate spike is preserved as a patch series in `tools/perf/m0-gate-spike/`, proven to apply cleanly. 1.E.10 (the human watch) is folded into M1.1c by D-021.
 - **Cleanup 2026-09-23:**
   - Fixed local lint, which had been broken since June by the vendor clone.
   - Dropped 290 MB of demo video from the clone via sparse checkout.
@@ -46,7 +46,7 @@
 ## Phase 1 — milestone ladder
 
 ### M0 close-out
-- [ ] **1.E.10** 30-second silent watch of a settled pile, on your GPU in a visible tab, via the in-repo gate harness (M1.0). Judge it against D-019: heavy, with uncanny flex, never comic.
+- [x] ~~**1.E.10**~~ folded into M1.1c (the look pass on the new solver). Was: 30-second silent watch of a settled pile, on your GPU in a visible tab, via the in-repo gate harness (M1.0). Judge it against D-019: heavy, with uncanny flex, never comic.
 
 ### M1 — Thin thread (gray-box, end to end)
 
@@ -63,13 +63,17 @@
 - [x] **Gate harness ported** to `src/dev/gate/` instead of `tools/perf/`, so it gets the strict typecheck and lint as well. It serves at `/src/dev/gate/index.html`, with `?auto=1` for unattended runs. Two June harness flaws fixed:
   - The compression wave spawned ~50 m up.
   - The rain → settling transition waited for max speed < 3 m/s. The no-sleep jitter tail never allows that, so the autorun stalled and poke/compression never ran.
-- [ ] Full-protocol regression run on the vendored build; must match D-014 numbers. Then **delete `tools/vendor/`**.
+- [x] ~~Full-protocol regression run on the vendored build~~ moot: D-021 replaces the fork. `tools/vendor/` goes with M1.1b.
 
-**M1.1 Island sleep — the settle layer (D-017).** This is the remaining physics risk.
-- [x] Revive upstream's GPU sleep stage (`git show 6cb1402`) against our vendored copy. *Done (`gpu/sleep.ts`, 470e245).*
-- [x] Add persistent islands: union-find over contacts and joints; a cluster sleeps only when every member is below threshold; the whole island wakes on impulse. *Built as displacement-judged sleep with a bounded ripple wake (470e245), not union-find; the gate below decides whether it is enough.*
-- [ ] **Joint limits (D-019):** cone + twist limits on the AVBD spherical joint, set past anatomical range (+15–30° to start). Heavy damping and zero restitution on body parts. *Built (0113fd5); the energy-pumping fix (608e73a) is NOT gated and NOT visually checked.*
-- [ ] **Gate (re-runs 1.E.8 strict):** a settled 500-ragdoll heap reaches ≥ 90% asleep with max speed < 1 m/s. A new body landing wakes only its island, with no pop. Solver cost drops as the heap sleeps; record the curve. **Fail path:** JoltPhysics.js 1.1.0 prototype (D-017 §4).
+**M1.1 Solver swap + settle layer (D-021, supersedes the island-sleep plan).** The remaining physics risk. Spike numbers are in tasks/weight-research-2026-11-02.md.
+- [x] *(old plan, done on the fork, kept for history)* island sleep, D-019 swing/twist limits, damping. Gate run C on 2026-11-02 showed the limit fix holds, but sleep saves no compute.
+- [x] Spike: the gate pile on three-avbd (`src/dev/spike-avbd/`). 1 substep, plastic yield 40: 100% settled at t=9.5, 30–36 ms/step on the laptop vs ~400 ms on the fork.
+- [ ] **a. Swap.** `PileSolver` wraps three-avbd (pinned version; check 0.4.0 from GitHub against npm's 0.3.0). Port the gate harness and its probes (outliers, settle verdict, poke, compression) to it. Draw through BodyMesh or our toon/ink materials with per-ragdoll ink IDs. Strict typecheck + lint stay green.
+- [ ] **b. Retire the fork.** Delete `src/physics/avbd/upstream/` and `tools/vendor/` (415 MB). The patches stay in git history.
+- [ ] **c. Look pass with the user.** Pick the D-019 yield force under ink (start in 15–40). Damping only if the soft end won't settle. This replaces the old 1.E.10 watch: heavy, uncanny bend, never comic.
+- [ ] **d. Freeze tier.** Settled ragdolls leave the solver as static records (ID, pose, transform) and render instanced. Freeze rule: below speed for T seconds, or past an age cap. The gate measures solver cost flat as the frozen count grows.
+- [ ] **e. Active shell over frozen core** (needed before the counts exceed the active budget): the heightfield collider, angle-of-repose relaxation and re-promotion on impact (research §2, §4).
+- **Fail path:** fix the fork per research §1 (per-colour active lists, batched submits).
 
 **M1.2 Cel + ink pipeline (D-018).**
 - [x] `MeshToonNodeMaterial` 3-band ramp + palette-texture recolor.

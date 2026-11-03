@@ -4,6 +4,35 @@ Load-bearing technical decisions. One entry per decision. Each entry: **what**, 
 
 ---
 
+## D-021 — The pile solver is three-avbd; plastic joints carry D-019; the settle layer is freezing (supersedes D-017 items 1–2)
+**Date:** 2026-11-02
+**Status:** committed (user ruling, after the spike on `spike/three-avbd`)
+
+**Decision.**
+1. **Replace the vendored webphysics fork with three-avbd** (sbobyn, MIT; same AVBD paper, WebGPU). It sits behind our `PileSolver` wrapper as the only door, exactly as webphysics did. We pin a version and own any patches we need.
+2. **D-019's flex becomes plastic fixed joints** (`yieldForce`): a limb holds its pose until overloaded, then bends past anatomy and keeps the bend. This replaces the planned swing/twist soft limits. The yield force is a look parameter; the user picks it by eye under ink, starting between 15 and 40.
+3. **The settle layer is freezing, not sleep.** Settled ragdolls leave the solver and become static records (ID, pose, transform). An active shell over a frozen core (tasks/weight-research-2026-11-02.md §2, §4) keeps solver cost bounded by what is moving, not by the count.
+4. **One substep.** This retires D-014's substeps≥4 binding condition for this solver.
+
+**Why.** Measured 2026-11-02 on the dev laptop, same 500-ragdoll pile:
+- **Cost:** our fork ~400 ms/step (222 ms of it CPU, 837 submits per step); three-avbd 30–43 ms/step with ~0.2 ms CPU.
+- **Settling:** with plastic joints at yield 40, 100% settled with max 0.07 m/s at t=9.5 and no sleep, while 734 of 4,000 limb joints bent past 30° for good. Our fork never met the gate's speed criteria.
+- **Fixing the fork** would have meant rebuilding three-avbd's batching, per-colour active lists and indirect dispatch inside it.
+
+**Alternatives weighed.**
+- Fix the fork (compaction, batched submits): rejected. It re-implements what three-avbd already has, with no plastic joints at the end.
+- Keep the fork and cut DOF only: rejected. It saves at most ~60% and leaves the 222 ms CPU floor.
+- Rapier/Jolt for the pile: rejected in D-017 and again by three-avbd's own Rapier comparison (67 ms vs 2.1 ms on a 9k ring).
+
+**Risks.**
+- A young, single-maintainer dependency. Mitigation: pin it and keep the wrapper boundary; it is MIT, so we can vendor it if it stalls.
+- No damping or sleep upstream (damping is on its 0.5 roadmap). We port damping if needed; freezing replaces sleep.
+- The laptop GPU (Maxwell) is ~20× below a 4090. Perf sign-off needs a 3060-class GPU (M3).
+
+**Reversal cost.** Medium. The gate harness and wrapper move to the new API. The webphysics fork stays in git history (`ecf2487`…`608e73a`).
+
+---
+
 ## D-020 — Uncounted events quiver; counted events pulse
 **Date:** 2026-10-19
 **Status:** committed (user ruling)
@@ -67,7 +96,7 @@ Load-bearing technical decisions. One entry per decision. Each entry: **what**, 
 
 ## D-017 — The pile solver is ours; island sleep is the settle layer; Rapier 0.20 for heroes (refines D-004, D-014)
 **Date:** 2026-09-23
-**Status:** committed
+**Status:** items 1–2 superseded by D-021 (2026-11-02); Rapier for heroes stands
 
 **Decision.**
 1. Vendor webphysics `96b043c` into `src/physics/avbd/` and **own it outright**. Upstream has been dormant since 2026-04-16, no fork is ahead, and no engine offers WebGPU + joints + sleep today.
