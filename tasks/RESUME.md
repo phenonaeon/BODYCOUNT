@@ -18,6 +18,14 @@
 - **The tail is no longer joint whip.** Fast bodies spread evenly over all 10 parts (about 5 each). Heads top the list only by lever arm: head and trunk share one spin (5.58 vs 5.6 rad/s). These are whole ragdolls still rocking on the pile surface at t=20.
 - **Run C continued to t=49, then stopped (user: 27 min of wall time is enough).** At t=49: 93.6% settled ✅, 71.3% asleep ❌ (≥90), max 1.79 m/s ❌ (≤1). Asleep plateaued at 64–71% from t≈38 with max-speed spikes of 3–8 m/s: the same failure shape as 10-19's sleep verdict. One lead: tangled ragdolls 368 + 43 rose 1.00 → 1.08 m mean height over 2.5 s while in contact and never slept, which suggests energy injection at the contact/limit interface (unproven).
 - **The big finding: sleep saves no compute.** Solver 105 ms/step at 20% asleep, 104 ms/step at 71% asleep. Asleep bodies are flagged but every kernel still dispatches over all 5,000 bodies. D-017's premise ("solver cost drops as the heap sleeps") fails as built. Render is only 19–31 ms/frame; physics is the weight. The budget is 16.6 ms per frame for everything, so we're ~6× over before rendering. **Next session: rethink the weight (see below), not more settle tuning.**
+- **Measured later the same day** (details in tasks/weight-research-2026-11-02.md):
+  - **Our solver:** a full step on a 5k-body pile is ~400 ms, with 837 GPU submits per step. CPU encode alone is 222 ms; the HUD's "solver 104 ms" covers only the last substep.
+  - **three-avbd on the same laptop:** ~4.5× less GPU time per body-iteration and negligible CPU overhead.
+  - **The laptop GPU (Maxwell) is ~20–23× slower than a 4090.** Judge perf against the RTX 3060 target, not this machine.
+- **Proposed (awaiting the user's call, would be D-021):**
+  - Replace the webphysics fork with a vendored three-avbd.
+  - Port our D-019 swing/twist limits and damping into it. three-avbd already has plastic `yieldForce` joints, and it has no sleep, which the shell/core freeze replaces anyway.
+  - First spike: our 500-ragdoll gate scene on three-avbd, to answer whether piles need 4 substeps.
 - HUD "broadphase 13 s" is the async BVH rebuild's wall latency (autorun blocks the main thread for 30 steps per tick), not per-frame cost. Real cost: solver ~105 ms/step at 5,000 bodies on this machine, so t=20 takes ~7 min wall.
 
 ## 2026-10-19 (later) — M1.4 tombstones + source cards built; the user approved the globe look

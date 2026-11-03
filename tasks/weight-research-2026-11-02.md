@@ -31,6 +31,30 @@ Four parallel research passes: reduced-DOF bodies, pile-as-surface, solver cost 
 - **Ink style inference (unverified):** worse at hiding repeats up close, since colour masking is gone and silhouette carries everything; better in dense overlapping heaps.
 - **Recommendation: 24–32 authored key poses** × mirror × continuous yaw × ±10% scale × per-instance noise on 3–4 joints. Over-flexion (D-019) is part of the pose set.
 
+## Measured 2026-11-02 on the dev laptop (GPU reports "nvidia · maxwell")
+
+**Our gate:** 5,000 bodies, 4,500 joints, 4 substeps × 10 iterations; paused full pile at t=9.
+- Wall time: 358–423 ms per step, with **837 queue submits per step** (GPUQueue.submit patched to count).
+- CPU encode: **222 ms per step**. The synchronous part of `stepChecked(5)` took 1,110 ms, about 0.27 ms of JS per `renderer.compute()`.
+- GPU: still busy ~1 s after the CPU finished 5 steps, so the GPU binds at **~400 ms per step**.
+
+**three-avbd's hosted bench3d.html**, run on the same laptop in the browser pane (small + paper suites):
+
+| scene | iters | bodies | joints | GPU ms | wall ms | RTX 4090 (paper) |
+|---|---|---|---|---|---|---|
+| Jointed drop 6k | 10 | 6,025 | 12,484 | 23.3 | 78.4 | — |
+| Brick ring 110k | 4 | 110,442 | 0 | 225.8 | 173.4 | 9.8 |
+| Jointed drop 34k | 10 | 34,097 | 71,064 | 149.1 | 153.9 | 16 |
+
+**What the numbers say:**
+- **The laptop GPU is ~20–23× slower than a 4090.** Every published number has to be scaled down accordingly. The M3 perf target (RTX 3060-class) is likely ~8–10× faster than this laptop (unverified).
+- **GPU work per body-iteration:**
+  - three-avbd: 149 ms / (34k × 10) = **0.44 µs**.
+  - Ours: 400 ms / (5k × 40) = **2.0 µs**, i.e. **~4.5× slower on the GPU**.
+  - Ours also adds 222 ms of CPU encode per step, which three-avbd essentially doesn't have (its wall ≈ GPU).
+- **The same 5k-body pile on three-avbd here:** ~88 ms at 4 substeps, ~22 ms at 1 substep, against our ~400 ms. That is **5–18× faster**, before any shell/core or DOF reduction.
+- **Open question:** whether three-avbd piles need 4 substeps. D-014 found webphysics did. It needs a spike with our ragdoll pile.
+
 ## 4. Proposed fix (needs a decision record if accepted)
 
 1. **Measure first (~1 session):**
