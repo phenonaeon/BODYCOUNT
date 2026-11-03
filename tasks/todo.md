@@ -211,6 +211,13 @@
 - [ ] Impact-frame grammar, pacing from timeline data, aftermath silence.
 - [ ] Web Audio bus (D-016): impact layers, impact-bed collapse, ring sub-bass. No drums.
 - [ ] **Journalism surface** (Q3): source cards to standard, methodology page, corrections log, content note, pause/exit/"show as number".
+  - *Data layer built 2026-11-03 (d6d56b7; `npm run ui:journalism`, 55 checks, in CI; never run in a browser or screen reader).*
+    - `src/data/{counts,inline,textEquivalent,numberMode,corrections,loadCorrections,methodology}.ts`; `BODYCOUNT-corrections.md` (canonical log, empty).
+    - `src/ui/{sourceCard,methodology,controls,motion,numberView,siteIndex,dom}.ts`. The source card is now a non-modal dialog with focus in/out and Escape; its API is unchanged.
+    - Text equivalents for all 103 events derive from corpus fields only, with every accomplice and source named; unknown counts use D-020's wording.
+    - Corpus central total 1,816,114,332 over 89 counted events; the 14 uncounted events are listed, never summed as 0.
+    - **Not wired yet:** `createSiteIndex`, `mountJournalismControls` and reduced motion into the scenes; there is no router for the methodology page.
+    - **Needs your words (13 items) and 2 rulings:** see `tasks/journalism-a11y-2026-11-03.md`. The rulings are how still mode marks an unknown count (the quiver is motion), and whether to offer full motion under OS reduced-motion.
 - [ ] **Accessibility to WCAG 2.2 AA:**
   - reduced-motion mode (static settled pile or ring + the count)
   - a text equivalent for every site

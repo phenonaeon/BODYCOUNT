@@ -19,7 +19,8 @@
     "earth:markers": "node tools/earth/markers.mts",
     "earth:extents": "node tools/earth/extents.mts",
     "physics:freeze": "node tools/physics/freeze.mts",
-    "witness:test": "node tools/witness/witness.mts"
+    "witness:test": "node tools/witness/witness.mts",
+    "ui:journalism": "node tools/ui/journalism.mts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.20.0",

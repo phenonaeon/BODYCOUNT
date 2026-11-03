@@ -39,5 +39,8 @@ jobs:
       - name: Witness logic check
         run: npm run witness:test
 
+      - name: Journalism + accessibility data check
+        run: npm run ui:journalism
+
       - name: Production build
         run: npm run build
