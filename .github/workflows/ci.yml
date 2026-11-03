@@ -26,5 +26,11 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Earth bake + placement checks
+        run: |
+          npm run earth:verify
+          npm run earth:precision
+          npm run earth:markers
+
       - name: Production build
         run: npm run build
