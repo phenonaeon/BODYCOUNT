@@ -162,13 +162,13 @@ export function rasterizeBox(spec: GridSpec, centre: ArrayLike<number>, rotation
           let hi = Infinity;
           for (let k = 0; k < 3 && lo <= hi; k++) {
             const e = ax[k]!;
-            const a = e[0]! * (X - c[0]!) + e[2]! * (Z - c[2]!);
-            if (Math.abs(e[1]!) < 1e-12) {
+            const a = e[0] * (X - c[0]!) + e[2] * (Z - c[2]!);
+            if (Math.abs(e[1]) < 1e-12) {
               if (Math.abs(a) > h[k]!) lo = Infinity;
               continue;
             }
-            const s0 = (-h[k]! - a) / e[1]!;
-            const s1 = (h[k]! - a) / e[1]!;
+            const s0 = (-h[k]! - a) / e[1];
+            const s1 = (h[k]! - a) / e[1];
             lo = Math.max(lo, Math.min(s0, s1));
             hi = Math.min(hi, Math.max(s0, s1));
           }

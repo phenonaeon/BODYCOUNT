@@ -91,7 +91,7 @@ export class FrozenDraw {
     let box = 0;
     PART_SHAPES.forEach((shape, k) => {
       const o = k * POSE_STRIDE;
-      this.p.set(poses[o]!, poses[o + 1]!, poses[o + 2]!);
+      this.p.set(poses[o]!, poses[o + 1]!, poses[o + 2]);
       this.q.set(poses[o + 3]!, poses[o + 4]!, poses[o + 5]!, poses[o + 6]!).normalize();
       if (shape.kind === 'box') this.s.set(2 * shape.half[0], 2 * shape.half[1], 2 * shape.half[2]);
       else this.s.setScalar(2 * shape.radius);
