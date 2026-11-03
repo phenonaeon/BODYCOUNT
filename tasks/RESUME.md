@@ -2,6 +2,31 @@
 
 *Last session: 2026-11-03. The plan is tasks/todo.md v0.3; decisions run through D-021.*
 
+## 2026-11-03 (later) — big push: parallel agents, everything merged on `claude/busy-archimedes-5ut3w9`
+Built by agents on separate worktrees, merged and CI-checked one by one. CI covers typecheck, lint, build and every node check. **Nothing below has run on a GPU or been seen or heard by you.** Each item's details, acceptance and open questions are in `tasks/todo.md` and its design note.
+
+| Area | What landed | Design note / your questions |
+|---|---|---|
+| M1.1e shell | heightfield + repose relaxation + slab colliders; gate `?shell=1` | `tasks/shell-design-2026-11-03.md` |
+| M1.4 extents | 51 polygons + 9 polylines as ink outlines, lit with the event | corpus findings in todo M1.4 |
+| M1.5 witness | logic (emission, ballistic, promotion) + Rapier/pile bench `/src/dev/witness/` | `tasks/witness-design-2026-11-03.md` (9 Qs; Bhopal 1 body = 41 deaths) |
+| M1.6 ring | 1:1 slot allocation, braids, transfer, legend + bench `/src/dev/ring/` | `tasks/ring-design-2026-11-03.md` (11 Qs) |
+| M2 journalism/a11y | text equivalents, number mode, corrections, methodology scaffold, accessible source card, controls, site index, keyboard globe; wired into the earth bench | `tasks/journalism-a11y-2026-11-03.md` (13 texts in your words + 2 rulings) |
+| M2 audio | D-016 bus: procedural impacts, impact bed, ring sub-bass, aftermath; wired into the benches | `tasks/audio-design-2026-11-03.md` (11 Qs) |
+| Corpus audit | `npm run data:audit` + `validate.mjs` hard checks | `tasks/corpus-audit-2026-11-03.md` (**28 editorial decisions**) |
+
+Also: the ragdoll geometry is one table (`src/physics/avbd/ragdollShape.ts`) for the pile, the shell and the Rapier heroes.
+
+**Highest-value next steps for you:**
+1. The corpus audit's headline-claim mismatches (README "36–48M/yr" vs 27.9M from the rows, double counting). These are journalism-critical.
+2. GPU runs:
+   - gate `?auto=1` / `&freeze=1` / `&shell=1`
+   - witness `?auto=1`
+   - a visible-tab look at the earth, witness and ring benches
+3. The rulings listed in each design note.
+
+**Cloud tooling:** `/opt/node22/bin/tsc` exists (typecheck pure files with a scratchpad tsconfig). Headless Chromium has WebGPU via SwiftShader (`--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader`, page on `http://localhost`). three r187 builds come from GitHub (`mrdoob/three.js` tag `r187`, `build/`). A harness under `tools/cloud/` is in progress.
+
 ## 2026-11-03 — cloud session: M1.1b, M1.1d code, M1.4 approach lighting
 **Environment:** cloud, no GPU and no npm registry (DNS blocked), so no `node_modules` and no browser runs. GitHub works. **CI now runs on `claude/**` pushes** and is the typecheck/lint/build check for cloud sessions. Every commit below is CI-green, and the node checks (`earth:*`, `physics:freeze`) also ran locally.
 
