@@ -195,3 +195,23 @@ Options for loop b:
 1. **Promote the overlap cluster instead of lifting (recommended).** A ragdoll comes back together with every record that rises above its bottom in a shared cell, so the real neighbours return as bodies and nothing needs a lift beyond the 5 cm quantum. Needs a cluster-aware cap: skip a seed whose cluster exceeds it. Physically honest: a disturbance wakes the local tangle, not one body teleported upward.
 2. **Lower the shared columns instead of lifting.** Slabs in shared cells drop below the promoted ragdoll, and actives may then sink into a shelled neighbour's drawn pose there (visible interpenetration). Cheaper, but it trades a drop for a visual fault.
 3. **Collision groups:** the rebuilt ragdoll ignores slabs until it is clear of them. three-avbd supports groups, but the "clear" test and the timing are new machinery.
+
+**Option 1 tried and falsified (branch `spike/shell-cluster`, 2026-11-03).**
+- Built as specified: a seed comes back with the closure of records rising more than `maxLift` above its bottom in a shared cell. `maxLift` 0.2 m = impactSpeed²/2g, cap 12.
+- Node checks for the hand-built cases pass. The dense-tangle check (40 ragdolls) fails: every cluster exceeds the cap, so nothing is promoted.
+- Measured on the live shell gate (t = 11–13 s, ~450 shelled), cluster sizes:
+
+  | maxLift | 1 | 2–4 | 5–12 | >64 |
+  |---|---|---|---|---|
+  | 0.2 m | 5 | 4 | 1 | 442 |
+  | 0.45 m | 9 | 4 | 1 | 438 |
+  | 0.9 m | 18 | 14 | 4 | 416 |
+
+- Direct (non-transitive) overlappers at 0.2 m: >10 for 292 of 427 ragdolls, 6–10 for 82, and 0 for only 5.
+- **Why:** tilted ragdolls span large vertical ranges inside 0.4 m cells, so nearly every pair sharing a cell "overlaps". The relation percolates through the whole pile.
+- **Consequence:** a cell-max slab cannot stand for interleaved bodies. Any ragdoll taken from inside the surface collides with its neighbours' slabs; no cluster rule fixes that, and with clusters the shell simply goes inert.
+
+**Options now:**
+- **A. Park the shell for Phase 1 (recommended).** The freeze tier alone carries a 500-body event: the witness bench ran Bhopal's 489 bodies at 32.8 ms/step average with everything frozen at the end, and the gate settles and passes with freeze. Per-step cost on this GPU is dispatch latency, flat in the body count (§6). So the shell's reason to exist (counts above the active budget) does not arise at Phase 1's 500-body cap. Keep `?shell=1` with fix a, and record the slab finding as the M1.1e design constraint.
+- **B. Exact local core.** On a promotion, the seed's direct overlappers come back as *pinned* fixed bodies at their exact poses, and their slabs drop below them. The seed is active with zero lift. Cost: ~10–20 pinned ragdolls per promotion (fixed bodies skip colouring, but the broadphase sees them); they re-shell later through the existing bury rule. This is the physically honest version, for when counts exceed the budget.
+- **C. Finer raster** (0.2 m cells, 4× slabs): fewer false overlaps, but tilted limbs still interleave vertically. Unproven.
