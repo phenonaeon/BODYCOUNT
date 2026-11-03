@@ -224,6 +224,13 @@
   - **11 open questions for you** in `tasks/ring-design-2026-11-03.md`: ring plane, the honest 34 km fleck after one event, the 166 km-tall figures needed at orbit, lap layout, phasing, colour, double counting.
 - [ ] Transfer to instanced orbital ring, log-compressed legend; zoom-out shows it.
 
+- *M1 thread built 2026-11-03 (44d97a3; unverified on GPU).* `index.html` runs the journey orbit → approach → descend → ground (Play) → witness → aftermath → transfer → ascend → orbit (`src/app/`). `npm run app:test` (journey 109 checks, camera 83).
+  - Orbital↔ground camera: our controller + `camera/descent.ts`. Eased, log-altitude, reversible anchor flights; never below ground; f32-safe from 20,000 km to 1.7 m.
+  - Scene modules are extracted from the benches (`scenes/witness/witnessScene.ts`, `scenes/earth/earthScene.ts`); the benches are unchanged. The ring gets the event's dead 1:1, with a 64-figure transfer.
+  - Uncounted events (D-020): card + quiver + note only, no witness (witness-design Q4 option a, **provisional wording**). Still/number mode: camera cuts, no simulation.
+  - Unattended run: `/?event=bhopal-1984&auto=1&perf=1&pump=1` → `window.__appReport` holds the M1 exit numbers.
+  - **First GPU check:** does the pile draw in the right place (three-avbd `BodyMesh` under a transformed parent)?
+  - **16 open questions** in `tasks/m1-thread-2026-11-03.md`. Among them: camera timings; whether "visited" adds to the ring; the ×60 ring time; a night-lit stage (Bhopal was at night); the stage pop at 30 km; the Play affordance.
 - [ ] **M1 exit:** one unbroken Bhopal run, from orbital to tombstone to ground to pile to ring to orbital. 500 bodies, perf HUD numbers recorded, committed and tagged `m1-thread`.
 
 ### Cloud harness (2026-11-03): benches run headless on SwiftShader WebGPU

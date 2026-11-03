@@ -53,5 +53,8 @@ jobs:
       - name: Audio logic check
         run: npm run audio:test
 
+      - name: App journey + camera check
+        run: npm run app:test
+
       - name: Production build
         run: npm run build

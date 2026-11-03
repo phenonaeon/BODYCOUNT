@@ -25,6 +25,7 @@
     "ui:journalism": "node tools/ui/journalism.mts",
     "ring:test": "node tools/ring/ring.mts",
     "audio:test": "node tools/audio/audio.mts",
+    "app:test": "node tools/app/journey.mts && node tools/app/descent.mts",
     "audio:browser": "node tools/audio/browser.mts"
   },
   "dependencies": {
