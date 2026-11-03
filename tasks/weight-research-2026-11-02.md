@@ -102,3 +102,36 @@ Four parallel research passes: reduced-DOF bodies, pile-as-surface, solver cost 
    - Elbow and knee over-bends are snapped discrete states in the skinning shader, not physics.
    - Shorter chains may also allow fewer substeps or iterations, and that cut is linear across everything.
 4. **Pose library for distance (M2, ~3–4 sessions):** the 24–32 classes feed instanced LODs and octahedral impostors.
+
+## 5. three-avbd 0.3.0 internals and 0.4.0 (read 2026-11-03, source only, nothing run)
+
+Source: github.com/sbobyn/three-avbd. 0.3.0 = `9b9c27b`; `main` at `afc1442` (2026-11-02) is
+0.4.0, release notes written (`docs/RELEASE_0.4.md`) but the date is still "2026-11-0X", so it
+was probably not on npm yet. The cloud session could not reach npm to check. We pin **0.3.0 exactly**.
+
+**What 0.3.0 does (the version we run):**
+- `body.remove()` parks the body (fixed, tiny, far off) and pushes its slot on a free list. Later
+  adds take freed slots first (`world.ts:674`). Dispatch is sized by the slot high-water mark, so
+  cost tracks peak *concurrent* bodies, not bodies ever added.
+- Fixed bodies (mass 0) are **left out of graph colouring** (`gpu/solver.ts:1036`, `:641`), and
+  fixed–fixed pairs are culled (`gpu/solver.ts:306`). So a fixed body costs nothing in the
+  iterative solve; it still costs broadphase and contacts with dynamic neighbours.
+- `setFixed(true)` rewrites the body from its **last-read** pose with zero velocity. Freeze right
+  after a `read()` with no steps between, or the body jumps back.
+- `BodyMesh` re-runs its `bodies` filter only when bodies come or go (`world.version`). A filter
+  on `!b.fixed` therefore drops frozen bodies at the next add, which shifts instance indices.
+
+**What 0.4.0 adds, and what it does not:**
+- `body.setEnabled(false)` takes a body out of solve and collision but keeps its slot. The docs
+  say plainly: "Dispatch still traverses high-water slots … No … reduced dispatch count or speedup
+  is promised" (`docs/BODY_LIFECYCLE.md`). **Same trap as D-017's sleep: do not freeze by disabling.**
+- Fixed storage (`storage: { growth: 'fixed', … }`) and `BodyPool` (`three-avbd/pool`): reserved
+  slots, no GPU allocation on acquire/release. That fits the active budget of research §4.2
+  (a pool sized to the active shell).
+- `three-avbd/queries`: CPU static triangle BVH (rays, sphere/capsule overlap and sweeps), with no
+  GPU and no three import. Candidate for Rapier-side hero/camera queries against a frozen pile.
+- `contactMargin` (default 0.01 m). 0.001 is the setting for resting depth.
+- **Breaking:** `body.set` is a partial patch, `read()` resolves `{ step }`, and `setColor`
+  throws on removed bodies. Our wrapper uses `set` with partial fields already (`setBodyState`),
+  which is 0.4 semantics; in 0.3 omitted fields come from the last read. Check this when upgrading.
+- Upgrade when it is on npm. The gate is the regression check.
