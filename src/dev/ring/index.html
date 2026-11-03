@@ -7,38 +7,66 @@
     <style>
       body { margin: 0; overflow: hidden; background: #07080c; font-family: ui-monospace, monospace; }
       canvas { display: block; touch-action: none; }
+      /* Canvas focus (keyboard pan/zoom). Inset so the ring stays on screen. */
+      canvas:focus-visible { outline: 3px solid #e0473c; outline-offset: -3px; }
       #ring-hud {
         position: fixed; top: 8px; left: 8px; z-index: 10; padding: 6px 10px; white-space: pre;
         background: rgba(10, 10, 14, 0.8); color: #e8e3d6; font-size: 12px; border-radius: 3px;
       }
+      /* Bench controls: under the HUD, clear of the content note and Pause/Exit bar (bottom-left). */
       #ring-controls {
-        position: fixed; bottom: 12px; left: 12px; right: 12px; z-index: 10; display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+        position: fixed; top: 92px; left: 8px; z-index: 10; display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+        width: min(440px, calc(100vw - 420px)); min-width: 260px; box-sizing: border-box;
         padding: 8px 12px; background: rgba(10, 10, 14, 0.85); color: #e8e3d6; font-size: 12px; border-radius: 3px;
       }
-      #ring-controls input[type='range'] { width: min(420px, 50vw); }
-      #ring-controls button { font: inherit; background: #e9e2d0; color: #141414; border: 1px solid #0b0b0e; cursor: pointer; }
+      #ring-controls label { display: flex; gap: 8px; align-items: center; width: 100%; }
+      #ring-controls input[type='range'] { flex: 1; min-width: 0; min-height: 24px; }
+      #ring-controls .views { display: flex; gap: 8px; flex-wrap: wrap; }
+      #ring-controls button { font: inherit; min-height: 24px; padding: 2px 8px; background: #e9e2d0; color: #141414; border: 1px solid #0b0b0e; cursor: pointer; }
+      #ring-controls :focus-visible { outline: 3px solid #e0473c; outline-offset: 2px; }
       #ring-legend {
         position: fixed; top: 12px; right: 12px; z-index: 20; width: min(380px, calc(100vw - 32px));
-        max-height: calc(100vh - 110px); overflow: auto; padding: 12px 14px; box-sizing: border-box;
+        max-height: calc(100vh - 24px); overflow: auto; padding: 12px 14px; box-sizing: border-box;
         background: #e9e2d0; color: #141414; border: 2px solid #0b0b0e; font: 12px/1.45 ui-monospace, monospace;
       }
-      #ring-legend h2 { margin: 0 0 6px; font-size: 14px; }
+      #ring-legend:focus-visible { outline: 3px solid #e0473c; outline-offset: 2px; }
+      #ring-legend h2 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+      #ring-legend .headline { margin: 0 0 6px; font-size: 14px; font-weight: bold; }
+      #ring-legend p { margin: 0 0 4px; }
       #ring-legend h3 { margin: 10px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
-      #ring-legend .bar { position: relative; height: 18px; margin: 6px 0 16px; background: #d6ceb8; border: 1px solid #0b0b0e; }
+      #ring-legend .bar { position: relative; height: 18px; margin: 6px 0 18px; background: #d6ceb8; border: 1px solid #0b0b0e; }
       #ring-legend .bar span { position: absolute; top: 0; bottom: 0; background: #8a2f2a; border-right: 1px solid #e9e2d0; }
-      #ring-legend .bar i { position: absolute; top: 18px; font-style: normal; font-size: 9px; transform: translateX(-50%); color: #444; }
+      #ring-legend .bar i {
+        position: absolute; top: 18px; height: 14px; font-style: normal; font-size: 10px; line-height: 16px; white-space: nowrap;
+        transform: translateX(-50%); color: #333; border-left: 1px solid #0b0b0e;
+      }
+      #ring-legend .bar i:last-of-type { transform: translateX(-100%); border-left: 0; border-right: 1px solid #0b0b0e; }
       #ring-legend ol, #ring-legend ul { margin: 0; padding-left: 18px; }
-      #ring-legend .unknown { color: #444; }
+      #ring-legend .unknown { color: #333; }
+      /* Show as number / still mode readout: bottom-right; the legend yields room to it. */
+      .bc-number {
+        position: fixed; right: 12px; bottom: 12px; z-index: 25; width: min(380px, calc(100vw - 32px)); max-height: 40vh; overflow: auto;
+        box-sizing: border-box; padding: 10px 14px; background: #0b0b0e; color: #e9e2d0; border: 2px solid #e9e2d0;
+        font: 13px/1.45 ui-monospace, monospace;
+      }
+      .bc-number h2 { margin: 0 0 6px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; }
+      .bc-number h3 { margin: 8px 0 2px; font-size: 13px; }
+      .bc-number p { margin: 2px 0; }
+      .bc-number ul { margin: 0; padding-left: 18px; }
+      .bc-number-headline { font-size: 15px; font-weight: bold; }
+      body.ring-number-open #ring-legend { max-height: calc(60vh - 36px); }
     </style>
   </head>
   <body>
     <div id="ring-hud">ring bench — loading</div>
-    <div id="ring-legend"></div>
-    <div id="ring-controls">
-      <label>events visited <input id="visited" type="range" min="0" max="1" value="0" step="1" /> <b id="visited-n">0</b></label>
-      <label>time × <input id="speed" type="range" min="0" max="3" value="1.78" step="0.01" /> <b id="speed-n">60</b></label>
-      <button id="view-orbit">orbit view</button>
-      <button id="view-follow">ride with the ring</button>
+    <section id="ring-legend" aria-labelledby="ring-legend-title" tabindex="0"></section>
+    <div id="ring-controls" role="group" aria-label="Ring bench">
+      <label>events visited <input id="visited" type="range" min="0" max="1" value="0" step="1" /> <b id="visited-n" aria-hidden="true">0</b></label>
+      <label>time × <input id="speed" type="range" min="0" max="3" value="1.78" step="0.01" /> <b id="speed-n" aria-hidden="true">60</b></label>
+      <div class="views">
+        <button id="view-orbit" type="button">orbit view</button>
+        <button id="view-follow" type="button">ride with the ring</button>
+      </div>
     </div>
     <script type="module" src="./main.ts"></script>
   </body>
