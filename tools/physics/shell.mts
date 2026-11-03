@@ -45,6 +45,11 @@ const near = (a: number, b: number, eps = 1e-6): boolean => Math.abs(a - b) <= e
 /** Plain grid with its corner at the origin. */
 const grid = (n: number, cell = 0.5, quantum = 0.05): GridSpec => ({ cell, nx: n, nz: n, originX: 0, originZ: 0, floor: 0, quantum });
 const fpOf = (fp: Footprint): Map<number, [number, number]> => new Map(fp.cells.map((c, k) => [c, [fp.top[k]!, fp.bottom[k]!]]));
+/** A footprint written by hand: cell → [top, bottom]. */
+const spans = (cells: Record<number, [number, number]>): Footprint => {
+  const ids = Object.keys(cells).map(Number).sort((a, b) => a - b);
+  return { cells: ids, top: ids.map((c) => cells[c]![0]), bottom: ids.map((c) => cells[c]![1]), clipped: false };
+};
 /** A footprint written by hand: cell → top (bottom 0). */
 const manual = (tops: Record<number, number>): Footprint => {
   const cells = Object.keys(tops).map(Number).sort((a, b) => a - b);
@@ -232,8 +237,9 @@ const recordAt = (id: number, x: number, y: number, z: number) => freezeRecord({
   const hf = new HeightField<number>(spec);
   const steep = hf.index(5, 5);
   const gentle = hf.index(14, 14);
+  // Record 2 rests on record 1 (bottom 0.4 = 1's top), so it comes back alone.
   hf.add(1, manual({ [steep]: 0.4 }));
-  hf.add(2, manual({ [steep]: 1.0 }));
+  hf.add(2, spans({ [steep]: [1.0, 0.4] }));
   hf.add(3, manual({ [gentle]: 0.3 }));
   const relax = new Relaxer<number>();
   const none = relax.step(hf, []);
@@ -291,27 +297,64 @@ const recordAt = (id: number, x: number, y: number, z: number) => freezeRecord({
   check(JSON.stringify(again) === JSON.stringify(all), 'relaxation is deterministic');
 }
 {
-  // A record that is top in the impacted cell but lies under another record elsewhere:
-  // the covering record goes first (blockers before what they cover), and the cap holds.
+  // A record that is top in the impacted cell but lies under another record elsewhere
+  // comes back only together with it (its cluster); a cluster over the cap stays frozen.
   const spec = grid(8, 0.4);
-  const hf = new HeightField<string>(spec);
-  hf.add('under', manual({ 10: 1.0, 11: 0.5 }));
-  hf.add('over', manual({ 11: 1.2, 12: 1.2 }));
+  const build = (): HeightField<string> => {
+    const hf = new HeightField<string>(spec);
+    hf.add('under', manual({ 10: 1.0, 11: 0.5 }));
+    hf.add('over', manual({ 11: 1.2, 12: 1.2 }));
+    return hf;
+  };
   const landing: Landing = { point: [10 % 8 * 0.4 + 0.2, 1.1, Math.floor(10 / 8) * 0.4 + 0.2], speed: 5, at: 0 };
-  const r1 = new Relaxer<string>({ cap: 1, impactRadius: 0 }).step(hf, [landing]);
-  check(r1.promoted.map((p) => p.key).join() === 'over', `cap 1: only the blocker goes (${r1.promoted.map((p) => p.key).join()})`);
-  const hf2 = new HeightField<string>(spec);
-  hf2.add('under', manual({ 10: 1.0, 11: 0.5 }));
-  hf2.add('over', manual({ 11: 1.2, 12: 1.2 }));
-  const r2 = new Relaxer<string>({ cap: 2, impactRadius: 0 }).step(hf2, [landing]);
-  check(r2.promoted.map((p) => p.key).join() === 'over,under', 'cap 2: blocker, then the impacted record');
+  const r1 = new Relaxer<string>({ cap: 1, impactRadius: 0 }).step(build(), [landing]);
+  check(r1.promoted.length === 0 && r1.tooLarge === 1, `cap 1: a 2-record cluster stays frozen, never one of them lifted over the other (${r1.promoted.map((p) => p.key).join()})`);
+  const r2 = new Relaxer<string>({ cap: 2, impactRadius: 0 }).step(build(), [landing]);
+  check(r2.promoted.map((p) => p.key).sort().join() === 'over,under' && r2.tooLarge === 0, 'cap 2: the impacted record comes back with what covers it');
 }
 {
-  // Records within `band` (5 cm) of a cell's top are all surface there; one 10 cm down is not.
+  // A neighbour interleaved in a shared cell comes back with the seed; a record wholly
+  // below the seed (within maxLift) stays. Nothing is lifted more than maxLift.
+  const spec = grid(8, 0.4);
+  const hf = new HeightField<string>(spec);
+  hf.add('seed', spans({ 10: [1.0, 0.7], 11: [0.9, 0.6] }));
+  hf.add('side', spans({ 11: [0.95, 0.3], 12: [0.95, 0.3] }));
+  hf.add('under', spans({ 10: [0.65, 0.2] }));
+  const relax = new Relaxer<string>({ impactRadius: 0 });
+  check(relax.cluster(hf, 'seed', 12)?.join() === 'seed,side', `cluster = seed + interleaved neighbour (${relax.cluster(hf, 'seed', 12)?.join()})`);
+  const landing: Landing = { point: [10 % 8 * 0.4 + 0.2, 1.1, Math.floor(10 / 8) * 0.4 + 0.2], speed: 5, at: 0 };
+  const res = relax.step(hf, [landing]);
+  check(res.promoted.map((p) => p.key).join() === 'seed,side' && hf.has('under'), `the seed and its neighbour come back, the record under them stays (${res.promoted.map((p) => p.key).join()})`);
+  check(res.promoted.every((p) => p.lift <= relax.rule.maxLift + 1e-9), `no lift above maxLift (${res.promoted.map((p) => p.lift.toFixed(2)).join()})`);
+  check(relax.rule.maxLift <= relax.rule.impactSpeed ** 2 / (2 * -relax.rule.gravity), 'a drop from maxLift lands under impactSpeed: no lift can trigger an impact');
+}
+{
+  // A dense tangle: 40 lying ragdolls at random offsets, hit everywhere for several calls.
+  // Every promotion is lifted at most maxLift, whatever the clusters.
+  const spec = centredGrid(10, { cell: 0.4 });
+  const hf = new HeightField<number>(spec);
+  let seed = 7;
+  const rand = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let k = 0; k < 40; k++) hf.add(k, rasterizeRecord(spec, recordAt(k, rand() * 2 - 1, 0.22 + 0.25 * Math.floor(k / 8) + rand() * 0.1, rand() * 2 - 1).poses));
+  const relax = new Relaxer<number>();
+  const landings: Landing[] = [...Array(9).keys()].map((k) => ({ point: [(k % 3) - 1, 3, Math.floor(k / 3) - 1], speed: 6, at: 0 }));
+  let maxLift = 0;
+  let promoted = 0;
+  for (let call = 0; call < 6; call++) {
+    const res = relax.step(hf, landings);
+    promoted += res.promoted.length;
+    for (const p of res.promoted) maxLift = Math.max(maxLift, p.lift);
+    check(res.promoted.length <= relax.rule.cap, `call ${call}: at most cap promoted (${res.promoted.length}, ${res.tooLarge} too large)`);
+  }
+  check(promoted > 0 && maxLift <= relax.rule.maxLift + 1e-9, `dense tangle: ${promoted} promoted, max lift ${maxLift.toFixed(3)} m <= ${relax.rule.maxLift}`);
+}
+{
+  // Records within `band` (5 cm) of a cell's top are all surface there; one 10 cm down,
+  // resting under them, is not (and is no overlapper: it rises less than maxLift above them).
   const hf = new HeightField<string>(grid(8, 0.4));
-  hf.add('a', manual({ 10: 1.0 }));
-  hf.add('b', manual({ 10: 0.97 }));
-  hf.add('c', manual({ 10: 0.9 }));
+  hf.add('a', spans({ 10: [1.0, 0.8] }));
+  hf.add('b', spans({ 10: [0.97, 0.77] }));
+  hf.add('c', spans({ 10: [0.9, 0.6] }));
   const landing: Landing = { point: [2 * 0.4 + 0.2, 1.1, 1 * 0.4 + 0.2], speed: 5, at: 0 };
   const res = new Relaxer<string>({ impactRadius: 0 }).step(hf, [landing]);
   check(res.promoted.map((p) => p.key).join() === 'a,b', `surface layer = records within band of the top (${res.promoted.map((p) => p.key).join()})`);

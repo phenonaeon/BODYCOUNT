@@ -13,13 +13,18 @@
 // Freezing never queues a check: a ragdoll the solver let come to rest is never
 // judged by the raster's coarser slope (that would churn freeze ↔ promote).
 //
-// Only the surface layer goes in one call: the records within `band` of a seed
-// cell's top. Deeper layers follow on later impacts or steepness waves.
-// A top ragdoll lying partly under others (in any cell it reaches, another record
-// rises above it) would come back inside their columns, so those blockers go first
-// (depth-first, blockers before what they cover). At most `cap` ragdolls per call;
-// unfinished steep cells wait in the queue. Each promotion carries a `lift`: how far
-// to raise it so it clears the columns left standing under it.
+// Seeds are the surface layer: the records within `band` of a seed cell's top.
+// Deeper layers follow on later impacts or steepness waves.
+// A seed never comes back alone if that would lift it: ragdolls interleave inside a
+// cell, but a cell's slab stands for its highest top, so a ragdoll promoted alone
+// overlaps its neighbours' slabs and must be raised over them. Dropped from there it
+// is a real impact, which promoted more (measured 2026-11-03: 35 of 36 lifts were
+// 0.3–2.9 m, and the shell never settled). So a seed comes back with its **cluster**:
+// itself and, transitively, every record rising more than `maxLift` above its
+// bottom in a cell they share. Nothing is then lifted more than `maxLift`, which is
+// below the drop height that reaches `impactSpeed`, so no lift sets off another
+// promotion. A cluster larger than `cap` is left frozen (the body lands on slabs);
+// at most `cap` ragdolls per call, and steep cells that did not fit wait in the queue.
 
 import { quantizeUp, type HeightField } from './heightfield.ts';
 
@@ -30,8 +35,14 @@ export interface ReposeRule {
   baseline: number;
   /** A record counts as covering another where its top is more than this higher (m). */
   band: number;
-  /** Most ragdolls re-promoted per call. */
+  /** Most ragdolls re-promoted per call; a larger cluster is never promoted. */
   cap: number;
+  /**
+   * Most a re-promoted ragdoll is raised (m) to clear the columns left under it.
+   * Records rising higher than this above its bottom come back with it. Keep it
+   * under impactSpeed² / (2·|gravity|) so a lifted ragdoll's drop is no impact.
+   */
+  maxLift: number;
   /** Cells within this distance (m) of a landing point are disturbed. */
   impactRadius: number;
   /** Downward speed (m/s) at the surface below which a landing disturbs nothing. */
@@ -66,7 +77,10 @@ export const REPOSE_DEFAULTS: Readonly<ReposeRule> = {
   reposeDeg: 35,
   baseline: 0.8,
   band: 0.05,
-  cap: 4,
+  // Clusters of tangled ragdolls come back whole; 4 fitted almost none. Untuned.
+  cap: 12,
+  // 2² / (2·9.81) = 0.204 m: a drop from 0.2 m lands under impactSpeed.
+  maxLift: 0.2,
   impactRadius: 0.8,
   impactSpeed: 2,
   horizon: 0.5,
@@ -173,6 +187,8 @@ export interface Promotion<K> {
 
 export interface RelaxResult<K> {
   promoted: Promotion<K>[];
+  /** Surface records left frozen this call because their cluster is larger than `cap`. */
+  tooLarge: number;
   /** Cells whose height changed (feed ColumnSet.sync through rowsAround). */
   changed: number[];
 }
@@ -185,7 +201,7 @@ export class Relaxer<K> {
   constructor(rule: Partial<ReposeRule> = {}) {
     this.rule = { ...REPOSE_DEFAULTS, ...rule };
     const r = this.rule;
-    if (!(r.reposeDeg > 0 && r.reposeDeg < 90 && r.baseline > 0 && r.band >= 0 && r.cap >= 1 && r.impactRadius >= 0 && r.horizon >= 0 && r.maxChecks >= 1 && r.maxQueue >= 1 && r.fallingSpeed >= 0)) {
+    if (!(r.reposeDeg > 0 && r.reposeDeg < 90 && r.baseline > 0 && r.band >= 0 && r.cap >= 1 && r.maxLift >= 0 && r.impactRadius >= 0 && r.horizon >= 0 && r.maxChecks >= 1 && r.maxQueue >= 1 && r.fallingSpeed >= 0)) {
       throw new Error(`bad repose rule ${JSON.stringify(r)}`);
     }
   }
@@ -210,19 +226,38 @@ export class Relaxer<K> {
     }
   }
 
-  /** The records that cover `key` somewhere (top more than `band` above it in a shared cell), by add order. */
-  blockers(hf: HeightField<K>, key: K): K[] {
+  /**
+   * The records that rise more than `maxLift` above `key`'s bottom in a cell they
+   * share (quantized, as their slabs stand), by add order: promoted without them,
+   * `key` would be lifted over them.
+   */
+  overlappers(hf: HeightField<K>, key: K): K[] {
     const fp = hf.footprintOf(key);
     if (!fp) return [];
     const found = new Map<K, number>();
     fp.cells.forEach((cell, k) => {
-      const mine = fp.top[k]!;
+      const clear = fp.bottom[k]! + this.rule.maxLift;
       for (const e of hf.stack(cell)) {
-        if (e.top <= mine + this.rule.band) break;
+        if (quantizeUp(hf.spec, e.top) <= clear) break;
         if (e.key !== key && !found.has(e.key)) found.set(e.key, e.seq);
       }
     });
     return [...found.entries()].sort((a, b) => a[1] - b[1]).map(([k]) => k);
+  }
+
+  /** `key` and everything it must come back with (overlappers, transitively), or null once past `limit`. */
+  cluster(hf: HeightField<K>, key: K, limit: number): K[] | null {
+    const out = [key];
+    const seen = new Set<K>(out);
+    for (let i = 0; i < out.length; i++) {
+      for (const o of this.overlappers(hf, out[i]!)) {
+        if (seen.has(o)) continue;
+        seen.add(o);
+        out.push(o);
+        if (out.length > limit) return null;
+      }
+    }
+    return out;
   }
 
   /**
@@ -249,30 +284,38 @@ export class Relaxer<K> {
 
     const chosen: Promotion<K>[] = [];
     const taken = new Set<K>();
-    const visiting = new Set<K>();
-    const visit = (key: K, reason: 'impact' | 'steep'): void => {
-      if (taken.has(key) || visiting.has(key) || chosen.length >= rule.cap) return;
-      visiting.add(key);
-      for (const b of this.blockers(hf, key)) visit(b, reason);
-      visiting.delete(key);
-      if (chosen.length < rule.cap && !taken.has(key)) {
-        taken.add(key);
-        chosen.push({ key, reason, lift: 0 });
-      }
-    };
+    const tooLargeKeys = new Set<K>();
+    const waiting: number[] = [];
     let next = 0;
     for (; next < seeds.length && chosen.length < rule.cap; next++) {
       const seed = seeds[next]!;
       // Every record reaching the cell's top (within `band`): the surface layer there.
       const stack = hf.stack(seed.cell);
       const lid = (stack[0]?.top ?? Infinity) - rule.band;
+      let deferred = false;
       for (const e of stack) {
         if (e.top < lid) break;
-        visit(e.key, seed.reason);
+        if (taken.has(e.key) || tooLargeKeys.has(e.key)) continue;
+        const group = this.cluster(hf, e.key, rule.cap);
+        if (!group) {
+          tooLargeKeys.add(e.key);
+          continue;
+        }
+        const fresh = group.filter((k) => !taken.has(k));
+        if (chosen.length + fresh.length > rule.cap) {
+          deferred = true;
+          continue;
+        }
+        for (const k of fresh) {
+          taken.add(k);
+          chosen.push({ key: k, reason: seed.reason, lift: 0 });
+        }
       }
+      if (deferred && seed.reason === 'steep') waiting.push(seed.cell);
     }
     // Steep cells the cap cut off wait for the next call.
-    for (let k = next; k < seeds.length; k++) if (seeds[k]!.reason === 'steep' && this.queue.size < rule.maxQueue) this.queue.add(seeds[k]!.cell);
+    for (let k = next; k < seeds.length; k++) if (seeds[k]!.reason === 'steep') waiting.push(seeds[k]!.cell);
+    for (const cell of waiting) if (this.queue.size < rule.maxQueue) this.queue.add(cell);
 
     const footprints = chosen.map((p) => hf.footprintOf(p.key)!);
     const changed = new Set<number>();
@@ -287,6 +330,6 @@ export class Relaxer<K> {
     });
     const cells = [...changed].sort((a, b) => a - b);
     this.watch(hf, cells);
-    return { promoted: chosen, changed: cells };
+    return { promoted: chosen, tooLarge: tooLargeKeys.size, changed: cells };
   }
 }

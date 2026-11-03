@@ -48,6 +48,8 @@ export interface ShellStats {
   /** Re-promotions by trigger: an active body about to land, or an over-steep cell. */
   promotedImpact: number;
   promotedSteep: number;
+  /** Surface records left frozen because their cluster was larger than the cap (summed over calls). */
+  tooLarge: number;
   /** Pinned records waiting because shelling them would bury an active body (last pass). */
   waitingOnBury: number;
   /** Pinned records that hang off the grid and stay pinned. */
@@ -145,6 +147,7 @@ export class GateShell {
   private promotedTotal = 0;
   private promotedImpact = 0;
   private promotedSteep = 0;
+  private tooLarge = 0;
   private maxLift = 0;
   private waitingOnBury = 0;
 
@@ -174,6 +177,7 @@ export class GateShell {
       promoted: this.promotedTotal,
       promotedImpact: this.promotedImpact,
       promotedSteep: this.promotedSteep,
+      tooLarge: this.tooLarge,
       waitingOnBury: this.waitingOnBury,
       offGrid: this.offGrid.size,
       maxLift: +this.maxLift.toFixed(3),
@@ -247,6 +251,28 @@ export class GateShell {
     }
     landings.sort((a, b) => a.at - b.at || b.speed - a.speed);
     const result = this.relaxer.step(this.hf, landings);
+    this.tooLarge += result.tooLarge;
+    // TEMP diagnosis: cluster sizes of the shelled records
+    (window as unknown as { __clusters?: (maxLift?: number) => Record<string, number> }).__clusters = (maxLift?: number) => {
+      const h: Record<string, number> = {};
+      const relaxer = maxLift === undefined ? this.relaxer : new Relaxer<number>({ ...this.relaxer.rule, maxLift });
+      for (const k of this.shelled.keys()) {
+        const n = relaxer.cluster(this.hf, k, 64)?.length ?? 65;
+        const b = n <= 1 ? '1' : n <= 4 ? '2-4' : n <= 12 ? '5-12' : n <= 24 ? '13-24' : n <= 64 ? '25-64' : '>64';
+        h[b] = (h[b] ?? 0) + 1;
+      }
+      return h;
+    };
+    (window as unknown as { __overlaps?: (maxLift?: number) => Record<string, number> }).__overlaps = (maxLift?: number) => {
+      const h: Record<string, number> = {};
+      const relaxer = maxLift === undefined ? this.relaxer : new Relaxer<number>({ ...this.relaxer.rule, maxLift });
+      for (const k of this.shelled.keys()) {
+        const n = relaxer.overlappers(this.hf, k).length;
+        const b = n === 0 ? '0' : n <= 2 ? '1-2' : n <= 5 ? '3-5' : n <= 10 ? '6-10' : '>10';
+        h[b] = (h[b] ?? 0) + 1;
+      }
+      return h;
+    };
     for (const c of result.changed) changed.add(c);
     const promoted: number[] = [];
     for (const p of result.promoted) {
