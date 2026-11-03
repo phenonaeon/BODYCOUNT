@@ -7,12 +7,13 @@
 // scenes can call freely. Mute is a separate, instant master toggle.
 //
 // WIRING (not done here; the scenes and UI are owned elsewhere):
-// - UI (ui/controls.ts): a "Sound: off / on" toggle in the persistent
-//   controls. Its click handler calls `audio.resume()` (on) or
-//   `audio.mute()` (off after start). Persist the choice under
-//   SOUND_STORAGE_KEY with `parseSoundChoice` (default 'off'). A stored 'on'
-//   still needs a gesture: call `resume()` from the first click anywhere
-//   (the Reaper intro's click is the natural one).
+// - UI (ui/controls.ts `sound` option): a Sound toggle (aria-pressed) in the
+//   persistent controls. Drive it with `createSoundSwitch(audio, {
+//   initial: initialSoundChoice(params).choice, gestureTarget: window })`
+//   (consent.ts): the toggle's click calls `switch.set(on)`, which saves the
+//   choice under SOUND_STORAGE_KEY and resumes inside the gesture; a stored
+//   'on' starts on the first pointerdown or keydown anywhere (the Reaper
+//   intro's click is the natural one). Wired in src/dev/earth, witness, ring.
 // - Presentation modes (ui/motion.ts): in 'still' and 'number' modes nothing
 //   is emitted, so no impacts reach audio; the ring drone and ambience still
 //   follow their setters. Whether reduced motion should also mean quieter or
@@ -48,13 +49,11 @@ export type { AftermathOptions } from './ring.ts';
 export { hashSeed } from './dsp.ts';
 export { IMPACT_LIMITS } from './impact.ts';
 
-/** The viewer's sound setting. Default (and anything unrecognised) is 'off'. */
-export type SoundChoice = 'off' | 'on';
-export const SOUND_STORAGE_KEY = 'bodycount.sound';
-
-export function parseSoundChoice(raw: string | null | undefined): SoundChoice {
-  return raw?.trim().toLowerCase() === 'on' ? 'on' : 'off';
-}
+// The sound choice, its persistence and the toggle's switch live in consent.ts.
+export {
+  SOUND_STORAGE_KEY, createSoundSwitch, defaultPreferenceStore, initialSoundChoice, loadSoundChoice, parseSoundChoice, saveSoundChoice,
+} from './consent.ts';
+export type { InitialSound, PreferenceStore, SoundChoice, SoundSwitch, SoundSwitchOptions, SoundTarget } from './consent.ts';
 
 export interface ImpactEvent {
   /** kg. */
@@ -113,8 +112,8 @@ export interface BodycountAudio {
   setMuted(muted: boolean): void;
   /** Master volume 0..1. */
   setVolume(volume: number): void;
-  /** Counters for a perf HUD or a test. Null before start. */
-  stats(): (BusStats & { activeVoices: number }) | null;
+  /** Counters for a perf HUD or a test. Null before start. bedDb: the impact bed's level (estimator, before the aftermath duck). */
+  stats(): (BusStats & { activeVoices: number; bedDb: number }) | null;
   dispose(): Promise<void>;
 }
 
@@ -192,6 +191,8 @@ export function createAudio(options: AudioOptions = {}): BodycountAudio {
           // as above
         }
       }
+      // dispose() may have closed it while resume was pending.
+      if (ctx === null) return false;
       state = ctx.state === 'running' ? 'running' : 'suspended';
       return state === 'running';
     },
@@ -260,7 +261,7 @@ export function createAudio(options: AudioOptions = {}): BodycountAudio {
 
     stats() {
       if (bus === null) return null;
-      return { ...bus.stats, activeVoices: bus.activeVoices() };
+      return { ...bus.stats, activeVoices: bus.activeVoices(), bedDb: bus.scheduler.bed.stateAt(bus.ctx.currentTime).levelDb };
     },
 
     async dispose(): Promise<void> {

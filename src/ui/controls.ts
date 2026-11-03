@@ -13,6 +13,10 @@
 //   - Pause / Play: the label changes with the state. Pausing is the SC 2.2.2
 //     mechanism for the moving witness sequence and ring.
 //   - Show as number: a toggle button (aria-pressed).
+//   - Sound (optional, `sound`): a toggle button (aria-pressed), off by
+//     default. Its click is the user gesture that may start audio (no
+//     autoplay); the handler runs synchronously inside it. It also controls
+//     audio that plays for more than 3 s (SC 1.4.2).
 //   - State changes are announced through a polite status region (SC 4.1.3).
 //   - prefers-reduced-motion is followed live (matchMedia change events)
 //     through the pure resolver in motion.ts; an explicit in-app choice wins.
@@ -31,6 +35,11 @@
 //   // Read the mode once at start: controls.state.mode.
 //   // When the scene pauses itself (e.g. tab hidden), call controls.setPaused(true).
 //   // On teardown: controls.destroy().
+//
+//   Sound (M2 audio, src/audio): pass `sound` to add the toggle. The page owns
+//   the choice and its persistence through src/audio's switch:
+//     const sound = createSoundSwitch(audio, { initial: initialSoundChoice(params).choice, gestureTarget: window });
+//     mountJournalismControls(document.body, { ..., sound: { initial: sound.choice === 'on', onChange: (on) => sound.set(on) } });
 
 import { CONTENT_NOTE } from '../data/methodology.ts';
 import { el, ensureUiStyles, uid } from './dom.ts';
@@ -55,6 +64,11 @@ export interface ControlsOptions {
   initialPaused?: boolean;
   /** Label for the exit button (default "Exit"). */
   exitLabel?: string;
+  /** Adds a Sound toggle. `onChange` runs inside the click (a user gesture: start audio there). */
+  sound?: {
+    initial: boolean;
+    onChange: (on: boolean) => void;
+  };
 }
 
 export interface ControlsState {
@@ -62,6 +76,8 @@ export interface ControlsState {
   choice: PresentationChoice;
   prefersReducedMotion: boolean;
   mode: PresentationMode;
+  /** The Sound toggle's state (false when there is no toggle). */
+  sound: boolean;
 }
 
 export interface ControlsHandle {
@@ -69,6 +85,8 @@ export interface ControlsHandle {
   readonly state: Readonly<ControlsState>;
   setPaused: (paused: boolean) => void;
   setChoice: (choice: PresentationChoice) => void;
+  /** Sets the Sound toggle as the viewer would (calls `sound.onChange`). Call only from a user gesture when turning on. */
+  setSound: (on: boolean) => void;
   dismissContentNote: () => void;
   destroy: () => void;
 }
@@ -127,7 +145,10 @@ export function mountJournalismControls(parent: HTMLElement, opts: ControlsOptio
   exit.type = 'button';
   const number = el('button', 'Show as number');
   number.type = 'button';
-  bar.append(pause, number, exit);
+  // A toggle keeps its name; aria-pressed (and the pressed style) carries the state.
+  const sound = opts.sound ? el('button', 'Sound') : null;
+  if (sound) sound.type = 'button';
+  bar.append(pause, number, ...(sound ? [sound] : []), exit);
 
   const status = el('div', undefined, 'bc-sr-only');
   status.setAttribute('role', 'status');
@@ -139,6 +160,7 @@ export function mountJournalismControls(parent: HTMLElement, opts: ControlsOptio
     choice: opts.initialChoice ?? 'auto',
     prefersReducedMotion: false,
     mode: 'animated',
+    sound: opts.sound?.initial ?? false,
   };
 
   const announce = (msg: string): void => {
@@ -152,6 +174,7 @@ export function mountJournalismControls(parent: HTMLElement, opts: ControlsOptio
   const paint = (): void => {
     pause.textContent = state.paused ? 'Play' : 'Pause';
     number.setAttribute('aria-pressed', state.mode === 'number' ? 'true' : 'false');
+    sound?.setAttribute('aria-pressed', state.sound ? 'true' : 'false');
   };
 
   const applyMode = (announceChange: boolean): void => {
@@ -184,6 +207,13 @@ export function mountJournalismControls(parent: HTMLElement, opts: ControlsOptio
       state.choice = choice;
       applyMode(true);
     },
+    setSound: (on) => {
+      if (!opts.sound || on === state.sound) return;
+      state.sound = on;
+      paint();
+      opts.sound.onChange(on);
+      announce(on ? 'Sound on.' : 'Sound off.');
+    },
     dismissContentNote: () => {
       if (!note) return;
       const hadFocus = note.contains(doc.activeElement);
@@ -203,6 +233,9 @@ export function mountJournalismControls(parent: HTMLElement, opts: ControlsOptio
   });
   number.addEventListener('click', () => {
     handle.setChoice(toggleNumber(state.choice));
+  });
+  sound?.addEventListener('click', () => {
+    handle.setSound(!state.sound);
   });
   exit.addEventListener('click', () => {
     opts.onExit();

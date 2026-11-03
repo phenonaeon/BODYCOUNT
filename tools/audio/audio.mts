@@ -1,7 +1,9 @@
 // Audio bus pure-logic test (todo M2 "Web Audio bus", D-016): impact levels
 // and recipes (rendered in JS), the voice pool and its stealing rules, the
 // impact bed's level/density law, the ring's log scale, the aftermath plan,
-// the sound preference, the loopable textures and the output ceiling curve.
+// the sound preference and switch (consent.ts), the witness bench's landing
+// timing (src/dev/witness/landings.ts), the loopable textures and the output
+// ceiling curve.
 // No browser: tools/audio/browser.mts renders the real graph offline.
 // Usage: node tools/audio/audio.mts   (npm run audio:test)
 
@@ -11,7 +13,10 @@ import { BED_TEXTURE_RMS, BedEstimator, VOICE_DEFAULTS, VoiceScheduler, bedDensi
 import { AFTERMATH_DEFAULTS, RING_DEFAULTS, aftermathPlan, ringFundamentalHz, ringLevelDb } from '../../src/audio/ring.ts';
 import { WIND_TEXTURE_RMS, ambienceDb, synthWindTexture } from '../../src/audio/ambience.ts';
 import { BUS_LEVELS, ceilingCurve } from '../../src/audio/bus.ts';
-import { parseSoundChoice } from '../../src/audio/index.ts';
+import {
+  SOUND_STORAGE_KEY, createSoundSwitch, initialSoundChoice, loadSoundChoice, parseSoundChoice, saveSoundChoice, type PreferenceStore, type SoundTarget,
+} from '../../src/audio/index.ts';
+import { LANDING_DEFAULTS, LandingTracker, ballisticSpeed, predictLanding } from '../../src/dev/witness/landings.ts';
 
 let failures = 0;
 const check = (ok: boolean, what: string): void => {
@@ -331,6 +336,128 @@ console.log('\n# ring and aftermath');
 console.log('\n# preference');
 check(parseSoundChoice(null) === 'off' && parseSoundChoice('') === 'off' && parseSoundChoice('yes') === 'off', 'sound defaults to off (missing or unrecognised)');
 check(parseSoundChoice(' ON ') === 'on' && parseSoundChoice('off') === 'off', 'stored "on" / "off" parse');
+{
+  const memory = new Map<string, string>();
+  const store: PreferenceStore = { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => void memory.set(k, v) };
+  const broken: PreferenceStore = {
+    getItem: () => {
+      throw new Error('blocked');
+    },
+    setItem: () => {
+      throw new Error('blocked');
+    },
+  };
+  check(loadSoundChoice(null) === 'off' && loadSoundChoice(store) === 'off' && loadSoundChoice(broken) === 'off', 'no store, an empty store or a blocked one: off');
+  saveSoundChoice('on', store);
+  let threw = false;
+  try {
+    saveSoundChoice('on', broken);
+  } catch {
+    threw = true;
+  }
+  check(memory.get(SOUND_STORAGE_KEY) === 'on' && loadSoundChoice(store) === 'on' && !threw, `saved under "${SOUND_STORAGE_KEY}" and read back; a blocked store never throws`);
+  const q = (s: string): URLSearchParams => new URLSearchParams(s);
+  const init = (s: string): string => {
+    const r = initialSoundChoice(q(s), store);
+    return `${r.choice}${r.autostart ? '+autostart' : ''}`;
+  };
+  check(init('') === 'on' && init('sound=0') === 'off' && init('sound=off') === 'off', 'a page starts from the stored choice; ?sound=0 overrides it');
+  memory.set(SOUND_STORAGE_KEY, 'off');
+  check(init('sound=1') === 'on' && memory.get(SOUND_STORAGE_KEY) === 'off', '?sound=1 turns it on for the visit without saving');
+  memory.set(SOUND_STORAGE_KEY, 'on');
+  check(init('auto=1') === 'off' && init('auto=1&sound=1') === 'on+autostart' && init('sound=1') === 'on', 'an unattended run is silent unless ?sound=1, and only then starts without a gesture');
+
+  // The switch, against a fake bus and a fake page.
+  const fake = (): SoundTarget & { resumes: number; muted: boolean } => {
+    const f = { resumes: 0, muted: false, resume: () => { f.resumes++; return Promise.resolve(true); }, setMuted: (m: boolean) => { f.muted = m; } };
+    return f;
+  };
+  const page = new EventTarget();
+  const off = fake();
+  const sw = createSoundSwitch(off, { initial: 'off', store, gestureTarget: page });
+  page.dispatchEvent(new Event('pointerdown'));
+  check(off.resumes === 0 && off.muted && !sw.audible, 'off: muted, and a gesture starts nothing');
+  sw.set(true);
+  check(off.resumes === 1 && !off.muted && sw.audible && memory.get(SOUND_STORAGE_KEY) === 'on', 'the toggle on starts sound inside its own gesture, unmuted, and saves "on"');
+  sw.hold('paused', true);
+  sw.hold('presentation', true);
+  sw.hold('paused', false);
+  check(off.muted && !sw.audible, 'a hold mutes; it stays muted while any hold remains');
+  sw.hold('presentation', false);
+  check(!off.muted && sw.audible && sw.choice === 'on', 'holds released: audible again, the choice unchanged');
+  sw.set(false);
+  check(off.muted && memory.get(SOUND_STORAGE_KEY) === 'off', 'the toggle off mutes and saves "off"');
+
+  const on = fake();
+  const sw2 = createSoundSwitch(on, { initial: 'on', store: null, gestureTarget: page });
+  check(on.resumes === 0 && !on.muted, 'stored "on": unmuted, but nothing starts without a gesture');
+  page.dispatchEvent(new Event('keydown'));
+  page.dispatchEvent(new Event('pointerdown'));
+  check(on.resumes === 1 && sw2.choice === 'on', 'the first key or pointer press anywhere starts it, once');
+  const early = fake();
+  const sw3 = createSoundSwitch(early, { initial: 'on', store: null, gestureTarget: page });
+  sw3.set(false);
+  page.dispatchEvent(new Event('pointerdown'));
+  check(early.resumes === 0 && early.muted, 'turned off before any gesture: the armed start is dropped');
+  sw2.dispose();
+  sw3.dispose();
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n# witness landings (src/dev/witness/landings.ts)');
+{
+  const g = LANDING_DEFAULTS.gravity;
+  const flat = (): number => 0;
+  const drop = predictLanding([0, 5, 0], [0, 0, 0], flat);
+  const tDrop = Math.sqrt((2 * (5 - LANDING_DEFAULTS.touchdownY)) / g);
+  check(Math.abs(drop.delayS - tDrop) < 1e-12 && Math.abs(drop.speed - g * tDrop) < 1e-9 && drop.surface === 'ground' && drop.position[1] === 0, `a 5 m drop lands in ${f2(drop.delayS)} s at ${f2(drop.speed)} m/s, on the ground`);
+  const thrown = predictLanding([0, 3, 0], [4, 2, 0], (x) => (x > 2 ? 1.5 : 0));
+  const tUp = (2 + Math.sqrt(4 + 2 * g * (3 - 1.5 - LANDING_DEFAULTS.touchdownY))) / g;
+  check(Math.abs(thrown.delayS - tUp) < 1e-12 && thrown.surface === 'pile' && Math.abs(thrown.position[0] - 4 * tUp) < 1e-12 && thrown.position[1] === 1.5,
+    `thrown sideways, it lands on the surface under its landing point, not its start (${f2(thrown.delayS)} s, x ${f2(thrown.position[0])} m, pile)`);
+  check(Math.abs(thrown.speed - ballisticSpeed([4, 2, 0], tUp)) < 1e-12 && thrown.speed > Math.hypot(4, 2), 'landing speed is the ballistic speed at touchdown (faster than at the handoff)');
+  check(predictLanding([0, 0.1, 0], [0, -3, 0], flat).delayS === 0, 'a trunk already at the surface lands at once');
+
+  const tr = new LandingTracker({ maxWatched: 2 });
+  const v: [number, number, number] = [0, -4, 0];
+  tr.add(0, 10, v, predictLanding([0, 3, 0], v, flat), false);
+  const t0 = tr.update(10.1);
+  const due0 = 10 + predictLanding([0, 3, 0], v, flat).delayS;
+  const t1 = tr.update(due0);
+  check(t0.impacts.length === 0 && t1.impacts.length === 1 && t1.impacts[0]?.source === 'predicted' && t1.impacts[0].timeS === due0 && tr.pending === 0,
+    `unwatched: one impact when sim time reaches the predicted landing (t+${f2(due0 - 10)} s)`);
+  check(t1.impacts[0]?.mass === LANDING_DEFAULTS.soundMassKg && t1.impacts[0].ordinal === 0, `impacts carry a person's mass (${LANDING_DEFAULTS.soundMassKg.toString()} kg, not the gray box's 8.15) and ordinal 0`);
+
+  tr.add(1, 20, v, predictLanding([0, 3, 0], v, flat), true);
+  const graze = tr.contact(1, 20.05, 20.1, 0.5 * LANDING_DEFAULTS.trunkMassKg * LANDING_DEFAULTS.minSpeedMS, [0, 0.2, 0], 'pile');
+  check(graze === null && tr.stats.grazes === 1 && tr.pending === 1, 'a graze below the audible speed is not a landing');
+  const land = tr.contact(1, 20.3, 20.35, 6 * LANDING_DEFAULTS.trunkMassKg, [0.1, 0.2, 0], 'pile');
+  check(land?.source === 'contact' && Math.abs(land.speed - ballisticSpeed(v, 0.3)) < 1e-12 && land.timeS === 20.3 && land.surface === 'pile' && land.position[0] === 0.1,
+    `watched: the first strong trunk contact is the landing, at the solver's place and time, at the free-flight speed then (${f2(land?.speed ?? NaN)} m/s)`);
+  const soon = tr.contact(1, 20.35, 20.4, 3 * LANDING_DEFAULTS.trunkMassKg, [0, 0, 0], 'pile');
+  const later = tr.contact(1, 20.7, 20.75, 30 * LANDING_DEFAULTS.trunkMassKg, [0, 0, 0], 'ground');
+  check(soon === null && later?.source === 'secondary' && later.ordinal === 1 && later.speed === land?.speed && later.surface === 'ground',
+    'a second contact within the gap is muffled; a later strong one is a secondary, never faster than the landing');
+  const lateHit = tr.contact(1, 20.9, 20.9 + LANDING_DEFAULTS.maxLateS + 0.05, 5 * LANDING_DEFAULTS.trunkMassKg, [0, 0, 0], 'pile');
+  check(lateHit === null && tr.stats.late === 1, `an event arriving more than ${LANDING_DEFAULTS.maxLateS.toString()} s late makes no sound`);
+  const watchEnd = tr.update(20.3 + LANDING_DEFAULTS.watchAfterLandingS);
+  check(watchEnd.unwatch.length === 1 && watchEnd.unwatch[0] === 1 && tr.watched === 0 && !tr.isWatched(1), `the watch ends ${LANDING_DEFAULTS.watchAfterLandingS.toString()} s after the landing`);
+
+  tr.add(2, 30, v, predictLanding([0, 3, 0], v, flat), true);
+  tr.add(3, 30, v, predictLanding([0, 3, 0], v, flat), true);
+  tr.add(4, 30, v, predictLanding([0, 3, 0], v, flat), true);
+  check(tr.watched === 2 && tr.isWatched(2) && tr.isWatched(3) && !tr.isWatched(4), 'the watch set is capped (here 2): the next lands by prediction');
+  const dueW = 30 + predictLanding([0, 3, 0], v, flat).delayS;
+  const atDue = tr.update(dueW);
+  const afterGrace = tr.update(dueW + LANDING_DEFAULTS.fallbackGraceS);
+  check(atDue.impacts.length === 1 && atDue.impacts[0]?.ragdoll === 4 && afterGrace.impacts.length === 2 && afterGrace.impacts.every((i) => i.source === 'fallback'),
+    `watched with no contact by the predicted landing + ${LANDING_DEFAULTS.fallbackGraceS.toString()} s: lands by prediction (fallback)`);
+  check(tr.drop(2) && !tr.drop(2) && tr.watched === 1, 'drop (frozen) releases its watch, once');
+
+  const rapier = tr.landedNow(5, 40, 9, [1, 0.3, 2], true);
+  check(rapier.source === 'rapier' && rapier.speed === 9 && rapier.surface === 'ground' && tr.pending === 0 && tr.isWatched(5), 'a Rapier ground contact strikes at once, and its tumble is still watched');
+  check(tr.contact(5, 40.05, 40.06, 20 * LANDING_DEFAULTS.trunkMassKg, [0, 0, 0], 'ground') === null, 'the pile solver picking up that same ground contact is not a second impact');
+}
 
 // ---------------------------------------------------------------------------
 console.log('\n# textures and ceiling');

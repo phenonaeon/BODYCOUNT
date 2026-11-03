@@ -2,7 +2,7 @@
 // Everything outside src/physics/avbd talks to this module, never to three-avbd.
 
 import type { WebGPURenderer } from 'three/webgpu';
-import { BodyMesh, World, type Body, type BodyMeshOptions, type Joint } from 'three-avbd';
+import { BodyMesh, World, type Body, type BodyMeshOptions, type ContactEvent, type Joint } from 'three-avbd';
 
 export type Vec3 = [number, number, number];
 export type Quat = [number, number, number, number];
@@ -29,7 +29,23 @@ export interface SolverOptions {
   gravity?: Vec3;
   deltaTime?: number;
   iterations?: number;
+  /**
+   * Contact events (`onContact`): pairs touching at once with a reporting body
+   * (three-avbd default 8192). Sizes the GPU pair sets the per-step pass clears.
+   */
+  maxContactPairs?: number;
+  /** Contact events kept between readbacks, more are dropped (default 4096); every readback copies all of them (48 B each). */
+  maxContactEvents?: number;
 }
+
+/**
+ * Two pile bodies starting ('begin') or stopping ('end') touching, one of them
+ * reporting contacts (`reportContacts`). A begin carries where (the contact
+ * points' average), the normal (b towards a) and the normal impulse of the step
+ * they met in (N·s, about mass × closing speed). `step` is the solver step it
+ * happened in: `step × deltaTime` is its sim time.
+ */
+export type PileContact = ContactEvent;
 
 export interface SolverTuning {
   iterations?: number;
@@ -75,6 +91,9 @@ export interface JointDesc {
 }
 
 export class PileSolver {
+  /** A contact poll in flight (pollContacts). */
+  private polling: Promise<void> | null = null;
+
   private constructor(private readonly world: World) {}
 
   static async create(renderer: WebGPURenderer, options: SolverOptions): Promise<PileSolver> {
@@ -84,6 +103,8 @@ export class PileSolver {
       gravity: options.gravity ?? [0, -9.81, 0],
       dt: options.deltaTime ?? PILE_DEFAULTS.deltaTime,
       iterations: options.iterations ?? PILE_DEFAULTS.iterations,
+      ...(options.maxContactPairs !== undefined ? { maxContactPairs: options.maxContactPairs } : {}),
+      ...(options.maxContactEvents !== undefined ? { maxContactEvents: options.maxContactEvents } : {}),
     });
     return new PileSolver(world);
   }
@@ -180,8 +201,56 @@ export class PileSolver {
     body.set({ position, rotation: [0, 0, 0, 1], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
   }
 
+  /**
+   * Contact events (M2 audio: the witness bench's landings). `bodies` report
+   * their begins and ends from the next step, until turned off. Cost, from
+   * three-avbd 0.3.0's contacts.ts: while any body reports, every step adds a
+   * compute pass over the step's contact pairs (most exit on two flag reads)
+   * and one over the pair sets, plus a small submit; nothing while none does.
+   * Events reach `onContact` only when a readback lands (`read` or
+   * `pollContacts`). Keep the reporting set small: its touching pairs must fit
+   * maxContactPairs, and events between readbacks maxContactEvents.
+   */
+  reportContacts(bodies: readonly Body[], on: boolean): void {
+    for (const b of bodies) if (b.alive) b.reportContacts = on;
+  }
+
+  /** Called with each contact event, in step order, as readbacks land. Returns an unsubscribe. */
+  onContact(listener: (event: PileContact) => void): () => void {
+    return this.world.onContact(listener);
+  }
+
+  /** Contact events lost for want of room between readbacks (maxContactEvents). */
+  get droppedContactEvents(): number {
+    return this.world.droppedContactEvents;
+  }
+
+  /** Steps taken so far (a contact event's `step` counts the same way). */
+  get stepCount(): number {
+    return this.world.stepCount;
+  }
+
+  /**
+   * Delivers pending contact events without reading any body. It still copies
+   * the whole event buffer (maxContactEvents × 48 B) and, when any joint can
+   * yield or break (the pile's plastic joints), every joint record (160 B
+   * each): three-avbd reads joints with every readback. Never overlaps `read`:
+   * a full read waits for a poll in flight, and a poll during a full read
+   * shares it.
+   */
+  pollContacts(): Promise<void> {
+    const poll = this.polling ?? this.world.read([]).finally(() => {
+      this.polling = null;
+    });
+    this.polling = poll;
+    return poll;
+  }
+
   /** GPU→CPU readback of every non-fixed body; slow, for instrumentation only. */
   async read(): Promise<BodyReadback[]> {
+    // A contact poll in flight is a read of no bodies: three-avbd would hand
+    // this call its promise, and the poses would be stale (freeze pins at them).
+    while (this.polling) await this.polling;
     await this.world.read();
     return this.world.bodies.filter((b) => !b.fixed).map((body) => ({
       body,

@@ -29,7 +29,25 @@
 //   ?freeze=0        freeze tier off; ?freezeSpeed= freezeSpin= freezeHold= freezeAge= as the gate
 //   ?joints=ball     free limbs in both worlds (default: Rapier fixed + pile plastic)
 //   ?yield=          plastic joint yield force
+//   ?sound=1|0       this visit's sound choice, not saved (default: the stored
+//                    one, else off). With ?auto=1, silent unless ?sound=1.
+//   ?landings=auto|contacts|predict  how pile landings are heard (below)
 // window.__witness drives it from the console (step, timedSteps, state, report, heroes, pause).
+//
+// SOUND (M2, D-016; src/audio, landings.ts). Off until the Sound button (or,
+// for a stored "on", the first click or key). Positions are stage-local, and
+// the listener follows the bench camera every frame. Impacts:
+//   - a hero promoted on its Rapier ground contact strikes the ground then
+//     (trunk speed from the step before, a person's mass);
+//   - a hero handed off above the pile: if its trunk is watched (three-avbd
+//     contact events, at most LANDING_DEFAULTS.maxWatched at once, each for
+//     its landing + 1.5 s), at its first trunk contact, and again for each
+//     strong contact after (tumbling); otherwise at its ballistic landing on
+//     the surface estimate. ?landings=contacts watches even with sound off
+//     (to time its cost), predict never watches; auto watches while sound is on.
+//   While trunks are watched, contact events are polled every POLL_EVERY
+//   steps (rAF runs; the autorun gets them with each 30-step readback).
+// beginEvent() at the first step; aftermath() once every body has landed.
 //
 // UNVERIFIED (no GPU in the session that wrote this): all of it at runtime.
 // The pure parts are node-tested (tools/witness/*.mts); the Rapier calls,
@@ -56,6 +74,8 @@ import { stageFromEvent, type Stage } from '../../scenes/witness/stage.ts';
 import { planEmission } from '../../scenes/witness/emission.ts';
 import { pileHeightAt, planLaunches } from '../../scenes/witness/ballistic.ts';
 import { PileSurface } from '../../scenes/witness/pileSurface.ts';
+import { createAudio, createSoundSwitch, hashSeed, initialSoundChoice } from '../../audio/index.ts';
+import { LandingTracker, predictLanding, type LandingImpact, type LandingStats } from './landings.ts';
 
 // The gate's gray-box tones; colour carries no meaning yet.
 const INK_PALETTE = [0xc9765b, 0xb5654d, 0xd08c6a, 0x9d5a47, 0xc27f66, 0xa86b55];
@@ -75,6 +95,11 @@ const SETTLE_SPEED = 0.15;
 const SETTLE_HOLD_S = 5;
 /** Autorun gives up this long after the last release. */
 const TIMEOUT_AFTER_S = 120;
+/** Steps between contact-event polls while trunks are watched (rAF runs): up to ~67 ms late, plus the readback. */
+const POLL_EVERY = 4;
+/** Contact watch sizing: at most 32 trunks and their neighbours, and the events between two polls. */
+const CONTACT_PAIRS = 1024;
+const CONTACT_EVENTS = 512;
 
 interface Snapshot {
   t: number;
@@ -122,6 +147,18 @@ interface WitnessReport {
   };
   pile: { maxSpeed: number; maxResidentSpeed: number; finalMaxSpeed: number; activeBodies: number };
   timing: { stepMsAvg: number | null; stepMsMax: number | null; rapierMsAvg: number; rapierMsMax: number; batches: number };
+  /** Sound (M2): how landings were heard (counted whether or not sound runs), and the bus's counters when it ran. */
+  sound: {
+    choice: string;
+    state: string;
+    landingMode: string;
+    landings: LandingStats;
+    impactsSent: number;
+    droppedContactEvents: number;
+    /** Sim time every body had landed (aftermath), or null. */
+    concludedS: number | null;
+    bus: { voices: number; steals: number; folded: number; dropped: number; silent: number; activeVoices: number; bedDb: number } | null;
+  };
   log: Snapshot[];
 }
 
@@ -216,7 +253,11 @@ async function main(): Promise<void> {
     heroCap: num('heroes', PROMOTION_DEFAULTS.heroCap),
   };
   const heroCap = promo.heroCap ?? PROMOTION_DEFAULTS.heroCap;
-  const solver = await PileSolver.create(renderer, { maxBodies: Math.max(8192, bodies.length * PARTS.length + 64) });
+  const solver = await PileSolver.create(renderer, {
+    maxBodies: Math.max(8192, bodies.length * PARTS.length + 64),
+    maxContactPairs: CONTACT_PAIRS,
+    maxContactEvents: CONTACT_EVENTS,
+  });
   const device = solver.device;
   const groundBody = solver.addBox({ halfExtents: [80, 1, 80], position: [0, -1, 0], fixed: true });
   const freezeRule: Partial<FreezeRule> = {};
@@ -258,6 +299,20 @@ async function main(): Promise<void> {
   const ink = createInkPipeline(renderer, scene, camera, { fullWidthDistance: 50 });
 
   const heroes = await HeroWorld.create({ joints: jointMode === 'ball' ? 'ball' : 'fixed' });
+
+  // --- Sound: nothing is built until the viewer's gesture (src/audio/consent.ts) ---
+  const audio = createAudio();
+  const initialSound = initialSoundChoice(params);
+  const sound = createSoundSwitch(audio, { initial: initialSound.choice, gestureTarget: window });
+  if (initialSound.autostart) void audio.resume(); // ?auto=1&sound=1 only (a headless run with an autoplay policy)
+  const landingParam = params.get('landings');
+  const landingMode = landingParam === 'contacts' || landingParam === 'predict' ? landingParam : 'auto';
+  const watchContacts = (): boolean => landingMode === 'contacts' || (landingMode === 'auto' && sound.choice === 'on');
+  // The autorun reads contacts only with its 30-step batches: no lateness rule there.
+  const landings = new LandingTracker(auto ? { maxLateS: Infinity } : {});
+  let impactsSent = 0;
+  let concludedS: number | null = null;
+  let silentInS: number | null = null;
   console.info(`[WITNESS] ${event.id}: ${bodies.length} bodies, ${ratio}; joints ${jointMode}${jointMode === 'plastic' ? ` (yield ${yieldForce})` : ''}; freeze ${freezer ? JSON.stringify(freezer.rule) : 'off'}`);
 
   // --- State ---
@@ -289,6 +344,25 @@ async function main(): Promise<void> {
   const batchRapierMs: number[] = [];
 
   const colorOf = (emission: number): number => INK_PALETTE[emission % INK_PALETTE.length]!;
+  /** Trunk speed of each hero after the previous step: the closing speed of a Rapier ground contact. */
+  const lastTrunkSpeed = new Map<number, number>();
+
+  const play = (hit: LandingImpact): void => {
+    const emission = pile[hit.ragdoll]?.emission ?? hit.ragdoll;
+    audio.impact({ mass: hit.mass, speed: hit.speed, position: hit.position, surface: hit.surface, seed: hashSeed(`${event.id}#${hit.ordinal.toString()}`, emission) });
+    impactsSent++;
+  };
+
+  // Contact events of watched trunks, delivered with readbacks (polls and samples).
+  solver.onContact((e) => {
+    if (e.type !== 'begin') return;
+    for (const [self, other] of [[e.a, e.b], [e.b, e.a]] as const) {
+      const info = bodyInfo.get(self);
+      if (info?.part !== 0 || !landings.isWatched(info.pile)) continue;
+      const hit = landings.contact(info.pile, e.step * solver.deltaTime, simTime, e.impulse, e.point, other === groundBody ? 'ground' : 'pile');
+      if (hit) play(hit);
+    }
+  });
 
   // The surface a hero must clear: the plan's cone at the current pile size, or the real pile, whichever is higher.
   const surfaceUnder = (p: readonly number[]): number => {
@@ -326,6 +400,18 @@ async function main(): Promise<void> {
       (body.shape === 'sphere' ? pileHeads : pileBoxes).setColor(body, color);
     });
     freezer?.register(index, simTime);
+    // Its sound: now (Rapier ground contact), or at its landing in the pile.
+    const watch = watchContacts();
+    if (phase.reason === 'contact') {
+      const trunk = parts[0]!;
+      const speed = Math.max(lastTrunkSpeed.get(id) ?? 0, Math.hypot(...trunk.velocity));
+      play(landings.landedNow(index, simTime, speed, trunk.position, watch));
+    } else {
+      const { root, velocity } = phase.handoff;
+      landings.add(index, simTime, velocity, predictLanding(root, velocity, (x, z) => surfaceUnder([x, 0, z])), watch);
+    }
+    if (landings.isWatched(index)) solver.reportContacts([ragdoll.bodies[0]!], true);
+    lastTrunkSpeed.delete(id);
     heroes.remove(id);
     const slot = slotOf.get(id);
     if (slot !== undefined) {
@@ -374,6 +460,19 @@ async function main(): Promise<void> {
       ledger = next.ledger;
       phases[id] = next.phase;
       if (next.phase.kind === 'promoted') promote(id, parts, next.phase);
+      else lastTrunkSpeed.set(id, Math.hypot(...sample.velocity));
+    }
+    // 4. Landings due by prediction; trunks whose watch is over stop reporting.
+    const due = landings.update(simTime);
+    for (const hit of due.impacts) play(hit);
+    for (const r of due.unwatch) {
+      const trunk = pile[r]?.bodies[0];
+      if (trunk) solver.reportContacts([trunk], false);
+    }
+    // The run concludes when every body has landed: the event's aftermath.
+    if (concludedS === null && pile.length === bodies.length && landings.pending === 0) {
+      concludedS = simTime;
+      silentInS = audio.aftermath();
     }
   };
 
@@ -392,6 +491,7 @@ async function main(): Promise<void> {
     for (const d of decisions) {
       const r = pile[d.group]!;
       frozen.set(d.group, freezeRecord(d, simTime, samples.get(d.group)!));
+      if (landings.drop(d.group)) solver.reportContacts([r.bodies[0]!], false);
       solver.freeze(r.bodies);
       for (const b of r.bodies) frozenBodies.add(b);
     }
@@ -472,6 +572,16 @@ async function main(): Promise<void> {
       rapierMsMax: batchRapierMs.length > 0 ? round(Math.max(...batchRapierMs), 3) : 0,
       batches: batchStepMs.length,
     },
+    sound: {
+      choice: sound.choice,
+      state: audio.state,
+      landingMode,
+      landings: { ...landings.stats },
+      impactsSent,
+      droppedContactEvents: solver.droppedContactEvents,
+      concludedS: concludedS === null ? null : round(concludedS, 1),
+      bus: audio.stats(),
+    },
     log,
   });
 
@@ -499,6 +609,21 @@ async function main(): Promise<void> {
     heroHeads.instanceMatrix.needsUpdate = true;
   };
 
+  const soundHud = (): string[] => {
+    if (sound.choice !== 'on') return ['sound off (Sound button)'];
+    const st = audio.stats();
+    const l = landings.stats;
+    const end = concludedS === null ? '' : `  aftermath at t=${concludedS.toFixed(1)} s${silentInS === null ? '' : ` (silent ${silentInS.toFixed(1)} s later)`}`;
+    return [
+      `sound ${audio.state}${sound.audible ? '' : ' (held silent)'}` + (st === null ? '  (starts on the next click or key)' :
+        `  voices ${st.activeVoices.toString()} now, ${st.voices.toString()} played, ${st.steals.toString()} stolen  folded ${st.folded.toString()}  ` +
+        `bed ${Number.isFinite(st.bedDb) ? `${st.bedDb.toFixed(1)} dB` : 'silent'}  dropped ${st.dropped.toString()}  quiet ${st.silent.toString()}`),
+      `landings (${landingMode}): contact ${l.contact.toString()} predicted ${l.predicted.toString()} fallback ${l.fallback.toString()} rapier ${l.rapier.toString()} ` +
+        `secondary ${l.secondary.toString()} late ${l.late.toString()}  watching ${landings.watched.toString()}/${landings.config.maxWatched.toString()}` +
+        `  lost events ${solver.droppedContactEvents.toString()}${end}`,
+    ];
+  };
+
   let lastFrameMs = 0;
   const renderHud = (): void => {
     const s = snapshot();
@@ -513,19 +638,33 @@ async function main(): Promise<void> {
       `handoff: max impact ${handoff.maxImpactSpeed.toFixed(1)} m/s  min clearance ${Number.isFinite(handoff.minClearance) ? handoff.minClearance.toFixed(2) : '-'} m  ` +
         `pose turn ${((handoff.maxPoseTurn * 180) / Math.PI).toFixed(1)}°  near-pile ${reasons['near-pile']} contact ${reasons.contact} timeout ${reasons.timeout}`,
       `joints ${jointMode}${jointMode === 'plastic' ? ` (yield ${yieldForce})` : ''}  freeze ${freezer ? 'on' : 'off'}`,
+      ...soundHud(),
     ].join('\n');
   };
 
   let paused = false;
-  const addButton = (label: string, onClick: () => void): void => {
+  const setPaused = (p: boolean): void => {
+    paused = p;
+    sound.hold('paused', p);
+  };
+  const addButton = (label: string, onClick: () => void): HTMLButtonElement => {
     const b = document.createElement('button');
+    b.type = 'button';
     b.textContent = label;
     b.addEventListener('click', onClick);
     controls.appendChild(b);
+    return b;
   };
-  addButton('Pause (Space)', () => { paused = !paused; });
+  addButton('Pause (Space)', () => setPaused(!paused));
+  // A toggle: its name stays, aria-pressed carries the state. The click is the gesture that starts audio.
+  const paintSound = (): void => soundButton.setAttribute('aria-pressed', sound.choice === 'on' ? 'true' : 'false');
+  const soundButton = addButton('Sound', () => {
+    sound.set(sound.choice !== 'on');
+    paintSound();
+  });
+  paintSound();
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Space') { e.preventDefault(); paused = !paused; }
+    if (e.code === 'Space') { e.preventDefault(); setPaused(!paused); }
   });
 
   window.__witness = {
@@ -552,10 +691,12 @@ async function main(): Promise<void> {
       const trunk = heroes.read(id)[0]!;
       return { id, position: trunk.position.map((v) => round(v)), speed: round(Math.hypot(...trunk.velocity)) };
     }),
-    pause: (p = true) => { paused = p; },
+    pause: (p = true) => setPaused(p),
     stage,
   };
 
+  // The sequence starts: a new event for the audio bus (lifts any aftermath duck).
+  audio.beginEvent();
   // Pipelines compile lazily on the first step; trap their validation errors here.
   device.pushErrorScope('validation');
   stepSim();
@@ -608,6 +749,19 @@ async function main(): Promise<void> {
     console.info('[WITNESS] autorun engaged');
   }
 
+  // The listener is the bench camera, stage-local like every impact.
+  const forward = new THREE.Vector3();
+  const up = new THREE.Vector3();
+  const followListener = (): void => {
+    camera.getWorldDirection(forward);
+    up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    audio.setListener({
+      position: [camera.position.x, camera.position.y, camera.position.z],
+      forward: [forward.x, forward.y, forward.z],
+      up: [up.x, up.y, up.z],
+    });
+  };
+
   let lastTime = performance.now();
   let frame = 0;
   const animate = (): void => {
@@ -619,7 +773,9 @@ async function main(): Promise<void> {
     if (!paused && !auto) {
       stepSim();
       if (++frame % SAMPLE_EVERY === 0) void sample();
+      else if (landings.watched > 0 && frame % POLL_EVERY === 0) void solver.pollContacts();
     }
+    followListener();
     drawHeroes();
     renderHud();
     ink.render();

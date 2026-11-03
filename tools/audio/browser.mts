@@ -3,7 +3,8 @@
 // tools/audio/offline.html + offline.js from http://localhost, and runs the
 // real bus graph in OfflineAudioContexts: 1,000 impacts in 10 s (ceiling,
 // voice cap, bed tracking the rate), mute, aftermath, ring level, HRTF
-// direction, determinism, and the sound-off-until-gesture contract.
+// direction, determinism, the sound-off-until-gesture contract, and a stored
+// "on" (consent.ts) waiting for the first gesture.
 //
 // Needs Playwright with its Chromium (not a project dependency: it is
 // resolved from the environment, e.g. NODE_PATH). Transpiles with the
@@ -108,7 +109,10 @@ if (process.env.AUDIO_KEEP_OPEN === '1') {
     const before = await page.evaluate(() => (window as unknown as { gestureBefore(): Result[] }).gestureBefore());
     await page.click('#start');
     const after = await page.evaluate(() => (window as unknown as { gestureAfter(): Promise<Result[]> }).gestureAfter());
-    for (const r of [...offline, ...before, ...after]) {
+    const switchBefore = await page.evaluate(() => (window as unknown as { switchBefore(): Result[] }).switchBefore());
+    await page.click('h1');
+    const switchAfter = await page.evaluate(() => (window as unknown as { switchAfter(): Promise<Result[]> }).switchAfter());
+    for (const r of [...offline, ...before, ...after, ...switchBefore, ...switchAfter]) {
       if (r.ok === null) console.log(r.what.startsWith('#') ? `\n${r.what}` : `info ${r.what}`);
       else {
         console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.what}`);

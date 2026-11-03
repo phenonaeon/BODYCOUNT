@@ -5,6 +5,7 @@
 
 import { AudioBus } from '/build/bus.js';
 import { createAudio } from '/build/index.js';
+import { createSoundSwitch } from '/build/consent.js';
 import { biquad, createRandom, dbToGain, filterInPlace } from '/build/dsp.js';
 import { ringLevelDb } from '/build/ring.js';
 import { BUS_LATENCY_S, BUS_LEVELS } from '/build/bus.js';
@@ -259,6 +260,41 @@ window.gestureAfter = async () => {
   out.push({ ok: audio.muted && audio.stats()?.voices === s?.voices, what: 'muted: impacts are not synthesised at all' });
   await audio.dispose();
   out.push({ ok: audio.state === 'closed', what: 'dispose() closes the context' });
+  return out;
+};
+
+// A stored "on" (consent.ts): nothing until the first gesture anywhere, then one context.
+// Runs after gestureAfter, so the #start click above is not its gesture.
+const memory = new Map([['bodycount.sound', 'on']]);
+const store = { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => void memory.set(k, v) };
+let storedAudio = null;
+let storedSwitch = null;
+let builtBefore = 0;
+window.switchBefore = () => {
+  builtBefore = constructed;
+  storedAudio = createAudio();
+  storedSwitch = createSoundSwitch(storedAudio, { initial: 'on', store, gestureTarget: window });
+  storedAudio.setAmbience(0.3);
+  return [
+    { ok: null, what: '# a stored "on" waits for a gesture' },
+    { ok: constructed === builtBefore && storedAudio.state === 'off' && storedSwitch.choice === 'on', what: `stored "on": no AudioContext before a gesture (contexts ${constructed - builtBefore})` },
+  ];
+};
+window.switchAfter = async () => {
+  const out = [];
+  for (let i = 0; i < 50 && storedAudio.state === 'off'; i++) await new Promise((r) => setTimeout(r, 20));
+  out.push({ ok: constructed === builtBefore + 1 && storedAudio.state !== 'off' && !storedAudio.muted, what: `the first click anywhere starts it: one context (state ${storedAudio.state}), unmuted` });
+  const s = storedAudio.stats();
+  out.push({ ok: s !== null && typeof s.bedDb === 'number' && !(s.bedDb > -60), what: `stats() reports the bed level for a HUD (${String(s?.bedDb)} dB with no impacts)` });
+  storedSwitch.set(false);
+  out.push({ ok: storedAudio.muted && memory.get('bodycount.sound') === 'off', what: 'the toggle off mutes and saves "off"' });
+  storedSwitch.hold('paused', true);
+  storedSwitch.set(true);
+  out.push({ ok: storedAudio.muted && memory.get('bodycount.sound') === 'on', what: 'on while paused: saved "on", still silent until the pause lifts' });
+  storedSwitch.hold('paused', false);
+  out.push({ ok: !storedAudio.muted, what: 'pause lifted: audible' });
+  storedSwitch.dispose();
+  await storedAudio.dispose();
   return out;
 };
 

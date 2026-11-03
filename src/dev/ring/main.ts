@@ -6,6 +6,10 @@
 //   ?schedule=1          launch each body when its slot comes round (little phasing)
 //   ?lon=&lat=&alt=(m)&tilt=(rad)  initial view
 //   ?view=final|edges|normal|depth|id  ink debug views (keys 1-5)
+//   ?sound=1|0           this visit's sound choice, not saved (default: the stored one, else off)
+// Sound (M2, D-016): the ring's sub-bass follows the deaths the ring shows
+// (log scale, src/audio/ring.ts): the newest event's share joins when its
+// flights hand off, as the figures do. Off until the Sound button (a gesture).
 // window.__ring exposes the state for scripted checks.
 
 import * as THREE from 'three';
@@ -24,6 +28,7 @@ import { buildLegend, type Legend } from '../../scenes/ring/legend.ts';
 import { equatorialRing, ringOverSite } from '../../scenes/ring/orbit.ts';
 import { allocate, bodyPosition, createRingLayout, launchForSlot, planEntry, visitEvents, type RingAllocation } from '../../scenes/ring/ring.ts';
 import { createRingLayer, type Flight } from '../../scenes/ring/ringLayer.ts';
+import { createAudio, createSoundSwitch, initialSoundChoice } from '../../audio/index.ts';
 
 declare global {
   interface Window {
@@ -38,6 +43,8 @@ declare global {
       time: () => number;
       layer: ReturnType<typeof createRingLayer>;
       frames: number;
+      /** Deaths the ring sub-bass is set to (what the ring shows). */
+      ringLevel: () => number;
     };
     __ringBootError?: string;
   }
@@ -53,6 +60,7 @@ async function main(): Promise<void> {
   const visitedN = document.getElementById('visited-n')!;
   const speedInput = document.getElementById('speed') as HTMLInputElement;
   const speedN = document.getElementById('speed-n')!;
+  const soundButton = document.getElementById('sound') as HTMLButtonElement;
   const params = new URLSearchParams(location.search);
   const num = (k: string, d: number): number => {
     const v = Number.parseFloat(params.get(k) ?? '');
@@ -115,6 +123,20 @@ async function main(): Promise<void> {
   let legendUnit = -1;
   let legend = buildLegend(alloc, layout);
 
+  // Sound: nothing is built until the button (a gesture) or, for a stored "on", the first click or key.
+  const audio = createAudio();
+  const paintSound = (on: boolean): void => soundButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const sound = createSoundSwitch(audio, { initial: initialSoundChoice(params).choice, gestureTarget: window, onChange: (c) => paintSound(c === 'on') });
+  paintSound(sound.choice === 'on');
+  soundButton.addEventListener('click', () => sound.set(sound.choice !== 'on'));
+  let ringLevel = 0;
+  /** The ring's figures and its sub-bass: the deaths it shows. */
+  const showTotal = (total: number): void => {
+    layer.setTotal(total);
+    ringLevel = total;
+    audio.setRingLevel(total);
+  };
+
   const renderLegend = (): void => {
     legend = buildLegend(alloc, layout, layer.unit);
     legendUnit = layer.unit;
@@ -171,7 +193,7 @@ async function main(): Promise<void> {
       }
     }
     layer.setFlights(flights);
-    layer.setTotal(handoff > t ? (last?.start ?? alloc.total) : alloc.total);
+    showTotal(handoff > t ? (last?.start ?? alloc.total) : alloc.total);
     visitedInput.value = k.toString();
     visitedN.textContent = `${k.toString()} / ${order.length.toString()}`;
     renderLegend();
@@ -213,6 +235,7 @@ async function main(): Promise<void> {
     time: () => t,
     layer,
     frames: 0,
+    ringLevel: () => ringLevel,
   };
 
   const frameTimes: number[] = [];
@@ -226,7 +249,7 @@ async function main(): Promise<void> {
     if (frameTimes.length > 60) frameTimes.shift();
     t += dt * speed();
     if (handoff > 0 && t >= handoff) {
-      layer.setTotal(alloc.total);
+      showTotal(alloc.total);
       handoff = 0;
     }
     if (follow !== null) {
@@ -256,7 +279,8 @@ async function main(): Promise<void> {
     hud.textContent = `ring bench  alt ${alt >= 10_000 ? `${(alt / 1000).toFixed(0)} km` : `${alt.toFixed(0)} m`}  ring t ${(t / 60).toFixed(1)} min  ` +
       `inclination ${((orbit.inclination * 180) / Math.PI).toFixed(1)}°\n` +
       `${avg.toFixed(1)} ms avg  ${p95.toFixed(1)} ms p95  draws ${renderer.info.render.drawCalls.toString()}  figures ${layer.drawn.toString()}  1 figure = ${layer.unit.toLocaleString('en-US')}\n` +
-      `flights ${flights.filter((f) => t >= f.entry.plan.t0 && t < f.entry.settled).length.toString()}  drag pan · wheel zoom · shift-drag tilt · 1-5 views`;
+      `flights ${flights.filter((f) => t >= f.entry.plan.t0 && t < f.entry.settled).length.toString()}  drag pan · wheel zoom · shift-drag tilt · 1-5 views\n` +
+      `sound ${sound.choice === 'on' ? audio.state : 'off'}  ring sub-bass: ${ringLevel.toLocaleString('en-US')} deaths`;
     window.__ring!.frames++;
   };
   setVisited(Number(params.get('visited') ?? 1));
