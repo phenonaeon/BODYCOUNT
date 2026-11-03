@@ -20,7 +20,7 @@ import { createAtmosphere } from '../../scenes/earth/atmosphere.ts';
 import { createGlobe } from '../../scenes/earth/globe.ts';
 import { createLineLayer, createSurfaceLines, lineMaterial, SURFACE_LINE_TOLERANCE, type LineLayer } from '../../scenes/earth/lines.ts';
 import { createMarkerLayer, projectMarkers } from '../../scenes/earth/markers.ts';
-import { accompliceArcs } from '../../scenes/earth/placement.ts';
+import { accompliceArcs, approachedEvent } from '../../scenes/earth/placement.ts';
 import { loadCorpus } from '../../data/load.ts';
 import { createSourceCard } from '../../ui/sourceCard.ts';
 
@@ -48,6 +48,8 @@ declare global {
       lights: { sun: THREE.DirectionalLight; ambient: THREE.AmbientLight };
       /** Selects an event by id (opens its card, lights its accomplices); null closes. */
       select: (eventId: string | null) => void;
+      /** The event lit by approach (D-011), by id; null when none. */
+      approached: () => string | null;
       /** Clicks at a canvas pixel, as a user would. Returns the picked event id. */
       clickAt: (x: number, y: number) => string | null;
       markers: ReturnType<typeof createMarkerLayer>;
@@ -116,21 +118,30 @@ async function main(): Promise<void> {
   console.info(`[EARTH] markers: ${markers.markers.length.toString()} (${events.length.toString()} events)`);
 
   const card = createSourceCard(document.body, () => select(null));
-  const select = (event: number | null): void => {
+  // What is lit: the clicked event, else the approached one (D-011: approaching a
+  // primary lights all its accomplices; no card opens on approach).
+  let clicked: number | null = null;
+  let approached: number | null = null;
+  let litEvent: number | null = null;
+  const light = (event: number | null): void => {
+    if (event === litEvent) return;
+    litEvent = event;
     markers.select(event);
     if (litArcs) overlayWorld.remove(litArcs.group);
     litArcs = null;
-    if (event === null) {
-      card.hide();
-      return;
-    }
+    if (event === null) return;
     const lines = accompliceArcs(markers.markers, (m) => m.event === event);
     if (lines.lineCount > 0) {
       const set = [{ lines, material: litArcMaterial }];
       litArcs = createLineLayer({ coarse: set, fine: set }, { name: 'lit-arcs' });
       overlayWorld.add(litArcs.group);
     }
-    card.show(events[event]!);
+  };
+  const select = (event: number | null): void => {
+    clicked = event;
+    light(event ?? approached);
+    if (event === null) card.hide();
+    else card.show(events[event]!);
   };
 
   // Cluster counts: primaries that overlap on screen get one shared count label.
@@ -175,6 +186,8 @@ async function main(): Promise<void> {
     arcs.update(controller.state.altitude, cullEye);
     litArcs?.update(controller.state.altitude, cullEye);
     globe.update(cullEye);
+    approached = approachedEvent(markers.markers, [origin.eye.x, origin.eye.y, origin.eye.z], approached);
+    light(clicked ?? approached);
     markers.update(camera, origin.eye, renderer.domElement.height, performance.now() / 1000);
     renderer.info.autoReset = false;
     renderer.info.reset();
@@ -260,6 +273,7 @@ async function main(): Promise<void> {
     globe,
     lights: { sun, ambient },
     select: (id) => select(id === null ? null : events.findIndex((e) => e.id === id)),
+    approached: () => (approached === null ? null : events[approached]!.id),
     clickAt: (x, y) => {
       const event = pick(x, y);
       select(event);

@@ -104,3 +104,37 @@ export function accompliceArcs(markers: readonly Marker[], filter?: (m: Marker) 
   });
   return { offsets, lonLat, lineCount: pairs.length, pointCount: pairs.length * 2 };
 }
+
+/**
+ * D-011: "When the user approaches the primary tombstone, all accomplices light
+ * simultaneously." Approach = the eye is within `enter` metres (straight line,
+ * world space) of a primary. The nearest such primary wins. The lit event stays
+ * lit until the eye is past `exit` from it, so the edge does not flicker.
+ * Defaults are a first guess, unjudged: 250 km is about where a single site
+ * fills the regional view.
+ */
+export const APPROACH_ENTER_M = 250_000;
+export const APPROACH_EXIT_M = 350_000;
+
+export function approachedEvent(
+  markers: readonly Marker[],
+  eye: Vec3d,
+  current: number | null,
+  enter = APPROACH_ENTER_M,
+  exit = APPROACH_EXIT_M,
+): number | null {
+  let best: number | null = null;
+  let bestD = enter;
+  let currentD = Infinity;
+  for (const m of markers) {
+    if (m.kind !== 'primary') continue;
+    const d = Math.hypot(m.world[0] - eye[0], m.world[1] - eye[1], m.world[2] - eye[2]);
+    if (m.event === current) currentD = d;
+    if (d < bestD) {
+      bestD = d;
+      best = m.event;
+    }
+  }
+  if (best !== null) return best;
+  return current !== null && currentD < exit ? current : null;
+}
