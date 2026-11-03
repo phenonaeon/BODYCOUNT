@@ -2,19 +2,17 @@
 // pile's posed constructor (todo M1.5). Pure doubles: no three.js, no Rapier,
 // no three-avbd, so tools/witness/handoff.mts tests it in node.
 //
-// MIRROR, NOT SOURCE. The sizes, masses, part order and joint anchors are
-// src/physics/avbd/ragdoll.ts's (which imports three and three-avbd, so node
-// cannot load it). tools/witness/handoff.mts reads ragdoll.ts as text and
-// fails if the two drift. To consolidate later: move this table into avbd/ and
-// have addRagdoll build from it (avbd/* was owned by another agent when this
-// was written).
+// SOURCE. Sizes, masses, part order, offsets and joint anchors come from
+// src/physics/avbd/ragdollShape.ts (pure, the table ragdoll.ts builds from);
+// this module only adds the per-part records and the maths around them.
 //
 // FRAME. Stage-local metres (scenes/witness/stage.ts), +Y up. Quaternions are
 // [x, y, z, w] (three.js, Rapier and three-avbd all agree). Offsets and anchors
 // are in the ragdoll's upright rest frame, trunk centre at the origin.
 //
 // JOINT REST. A three-avbd fixed joint with no `rest` holds the two bodies'
-// rotations *equal* (PileSolver does not expose `rest`). So the rest pose is
+// rotations *equal* (PileSolver.JointDesc.rest exists since M1.1e; this
+// handoff does not pass it yet, pending the Q8 ruling). So the rest pose is
 // "every part turned like the trunk", and a hero that flies with Rapier fixed
 // joints (the default) keeps that pose: its handoff into the pile is pop free.
 // A hero flown with ball joints (`?joints=ball`) bends in the air, and its
@@ -23,19 +21,14 @@
 
 import type { HeroSample, Quat, Vec3 } from '../promotion.ts';
 
-export const TRUNK_HALF: Vec3 = [0.38, 0.64, 0.16];
-export const ARM_HALF: Vec3 = [0.1, 0.28, 0.1];
-export const LEG_HALF: Vec3 = [0.14, 0.38, 0.14];
-export const HEAD_RADIUS = 0.22;
-/** kg, as ragdoll.ts's MASS (the webphysics factory's): 8.15 kg in all. */
-export const MASS = { trunk: 2.85, head: 0.6, upperArm: 0.45, forearm: 0.38, thigh: 0.82, shin: 0.7 } as const;
+import {
+  ARM_HALF, HEAD_RADIUS, LEG_HALF, LIMB_JOINTS, MASS, NECK_JOINT, PART_OFFSETS, RAGDOLL_PARTS, TRUNK_HALF,
+} from '../avbd/ragdollShape.ts';
+
+export { ARM_HALF, HEAD_RADIUS, LEG_HALF, MASS, TRUNK_HALF };
 
 /** Part order everywhere: ragdoll.ts's RAGDOLL_PARTS and Ragdoll.bodies. */
-export const PART_NAMES = [
-  'trunk', 'head',
-  'leftUpperArm', 'leftForearm', 'rightUpperArm', 'rightForearm',
-  'leftThigh', 'leftShin', 'rightThigh', 'rightShin',
-] as const;
+export const PART_NAMES = RAGDOLL_PARTS;
 export type PartName = (typeof PART_NAMES)[number];
 
 export interface PartLayout {
@@ -65,43 +58,35 @@ export interface JointLayout {
   readonly limb: boolean;
 }
 
-const SHOULDER_Y = TRUNK_HALF[1] * 0.58;
-const SHOULDER_X = TRUNK_HALF[0] + 0.06;
-const HIP_Y = -TRUNK_HALF[1] + 0.22;
-const HIP_X = 0.17;
-
 const box = (name: PartName, half: Vec3, mass: number, offset: Vec3): PartLayout => ({
   name, shape: 'box', half, radius: 0, mass, density: mass / (8 * half[0] * half[1] * half[2]), offset, bound: Math.hypot(...half),
 });
 
+const offset = (i: number): Vec3 => {
+  const o = PART_OFFSETS[i]!;
+  return [o[0], o[1], o[2]];
+};
+
 export const PARTS: readonly PartLayout[] = [
-  box('trunk', TRUNK_HALF, MASS.trunk, [0, 0, 0]),
+  box('trunk', TRUNK_HALF, MASS.trunk, offset(0)),
   {
     name: 'head', shape: 'sphere', half: [HEAD_RADIUS, HEAD_RADIUS, HEAD_RADIUS], radius: HEAD_RADIUS, mass: MASS.head,
-    density: MASS.head / ((4 / 3) * Math.PI * HEAD_RADIUS ** 3), offset: [0, TRUNK_HALF[1] + HEAD_RADIUS, 0], bound: HEAD_RADIUS,
+    density: MASS.head / ((4 / 3) * Math.PI * HEAD_RADIUS ** 3), offset: offset(1), bound: HEAD_RADIUS,
   },
-  box('leftUpperArm', ARM_HALF, MASS.upperArm, [-SHOULDER_X, SHOULDER_Y - ARM_HALF[1], 0]),
-  box('leftForearm', ARM_HALF, MASS.forearm, [-SHOULDER_X, SHOULDER_Y - 3 * ARM_HALF[1], 0]),
-  box('rightUpperArm', ARM_HALF, MASS.upperArm, [SHOULDER_X, SHOULDER_Y - ARM_HALF[1], 0]),
-  box('rightForearm', ARM_HALF, MASS.forearm, [SHOULDER_X, SHOULDER_Y - 3 * ARM_HALF[1], 0]),
-  box('leftThigh', LEG_HALF, MASS.thigh, [-HIP_X, HIP_Y - LEG_HALF[1], 0]),
-  box('leftShin', LEG_HALF, MASS.shin, [-HIP_X, HIP_Y - 3 * LEG_HALF[1], 0]),
-  box('rightThigh', LEG_HALF, MASS.thigh, [HIP_X, HIP_Y - LEG_HALF[1], 0]),
-  box('rightShin', LEG_HALF, MASS.shin, [HIP_X, HIP_Y - 3 * LEG_HALF[1], 0]),
+  box('leftUpperArm', ARM_HALF, MASS.upperArm, offset(2)),
+  box('leftForearm', ARM_HALF, MASS.forearm, offset(3)),
+  box('rightUpperArm', ARM_HALF, MASS.upperArm, offset(4)),
+  box('rightForearm', ARM_HALF, MASS.forearm, offset(5)),
+  box('leftThigh', LEG_HALF, MASS.thigh, offset(6)),
+  box('leftShin', LEG_HALF, MASS.shin, offset(7)),
+  box('rightThigh', LEG_HALF, MASS.thigh, offset(8)),
+  box('rightShin', LEG_HALF, MASS.shin, offset(9)),
 ];
 
 /** ragdoll.ts's joints in its order: the neck, then its `limbJoints`. */
-export const JOINTS: readonly JointLayout[] = [
-  { a: 0, b: 1, anchorA: [0, TRUNK_HALF[1], 0], anchorB: [0, -HEAD_RADIUS, 0], limb: false },
-  { a: 0, b: 2, anchorA: [-SHOULDER_X, SHOULDER_Y, 0], anchorB: [0, ARM_HALF[1], 0], limb: true },
-  { a: 2, b: 3, anchorA: [0, -ARM_HALF[1], 0], anchorB: [0, ARM_HALF[1], 0], limb: true },
-  { a: 0, b: 4, anchorA: [SHOULDER_X, SHOULDER_Y, 0], anchorB: [0, ARM_HALF[1], 0], limb: true },
-  { a: 4, b: 5, anchorA: [0, -ARM_HALF[1], 0], anchorB: [0, ARM_HALF[1], 0], limb: true },
-  { a: 0, b: 6, anchorA: [-HIP_X, HIP_Y, 0], anchorB: [0, LEG_HALF[1], 0], limb: true },
-  { a: 6, b: 7, anchorA: [0, -LEG_HALF[1], 0], anchorB: [0, LEG_HALF[1], 0], limb: true },
-  { a: 0, b: 8, anchorA: [HIP_X, HIP_Y, 0], anchorB: [0, LEG_HALF[1], 0], limb: true },
-  { a: 8, b: 9, anchorA: [0, -LEG_HALF[1], 0], anchorB: [0, LEG_HALF[1], 0], limb: true },
-];
+export const JOINTS: readonly JointLayout[] = [NECK_JOINT, ...LIMB_JOINTS].map((j, i) => ({
+  a: j.a, b: j.b, anchorA: [j.anchorA[0], j.anchorA[1], j.anchorA[2]], anchorB: [j.anchorB[0], j.anchorB[1], j.anchorB[2]], limb: i > 0,
+}));
 
 /** One part's rigid-body state, stage-local. */
 export interface PartState {
