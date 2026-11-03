@@ -201,10 +201,12 @@ const recordAt = (id: number, x: number, y: number, z: number) => freezeRecord({
   const hf = new HeightField<number>(grid(8));
   hf.add(1, manual({ 18: 0.5 }));
   const raise = manual({ 18: 1.0, 19: 0.2 });
-  check(hf.wouldBury(raise, [{ position: [1.25, 0.8, 1.25], radius: 0.2 }]), 'a body inside a raised cell would be buried');
-  check(!hf.wouldBury(raise, [{ position: [1.25, 1.4, 1.25], radius: 0.2 }]), 'a body above the new top is not');
-  check(!hf.wouldBury(manual({ 18: 0.4 }), [{ position: [1.25, 0.45, 1.25], radius: 0.2 }]), 'a cell the record does not raise is not judged');
-  check(!hf.wouldBury(raise, [{ position: [2.25, 0.1, 1.25], radius: 0.2 }]), 'a body beside the raised cells is not');
+  const ball = (x: number, y: number, z: number): Footprint => rasterizeShape(hf.spec, { kind: 'sphere', radius: 0.2 }, [x, y, z], [0, 0, 0, 1]);
+  check(hf.wouldBury(raise, [ball(1.25, 0.8, 1.25)]), 'a body inside a raised cell would be buried');
+  check(!hf.wouldBury(raise, [ball(1.25, 1.4, 1.25)]), 'a body above the new top is not');
+  check(!hf.wouldBury(manual({ 18: 0.4 }), [ball(1.25, 0.45, 1.25)]), 'a cell the record does not raise is not judged');
+  check(!hf.wouldBury(raise, [ball(2.25, 0.1, 1.25)]), 'a body beside the raised cells is not');
+  check(hf.wouldBury(raise, [ball(1.25, 1.15, 1.25)]) && !hf.wouldBury(raise, [ball(1.25, 1.15, 1.25)], 0.1), 'a body resting 5 cm into the new lid is buried unless slack forgives it');
 }
 
 // ------------------------------------------------------------ relaxation

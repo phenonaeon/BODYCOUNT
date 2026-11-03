@@ -67,6 +67,11 @@ export interface JointDesc {
   kind: 'ball' | 'fixed';
   /** Fixed joints only: bend for good past this angular force (D-019). */
   yieldForce?: number;
+  /**
+   * Fixed joints only: the turn to hold, b's rotation in a's frame (a⁻¹·b). None:
+   * the two rotations are held equal. A ragdoll rebuilt from a bent pose needs it.
+   */
+  rest?: Quat;
 }
 
 export class PileSolver {
@@ -134,6 +139,7 @@ export class PileSolver {
       anchorB: desc.anchorB,
       type: desc.kind,
       ...(desc.kind === 'fixed' && desc.yieldForce !== undefined ? { yieldForce: desc.yieldForce } : {}),
+      ...(desc.kind === 'fixed' && desc.rest ? { rest: desc.rest } : {}),
     });
   }
 
@@ -158,6 +164,20 @@ export class PileSolver {
    */
   freeze(bodies: readonly Body[]): void {
     for (const b of bodies) b.setFixed(true);
+  }
+
+  /**
+   * Active shell (M1.1e): takes bodies out of the world, with their joints. Their
+   * slots go on three-avbd's free list and later adds reuse them (newest first),
+   * so dispatch tracks the peak number of bodies alive at once.
+   */
+  remove(bodies: readonly Body[]): void {
+    for (const b of bodies) b.remove();
+  }
+
+  /** Teleports a fixed body (a shell slab) to `position`, unturned and at rest; its contacts start afresh. */
+  place(body: Body, position: Vec3): void {
+    body.set({ position, rotation: [0, 0, 0, 1], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
   }
 
   /** GPU→CPU readback of every non-fixed body; slow, for instrumentation only. */

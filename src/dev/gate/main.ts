@@ -12,6 +12,11 @@
 // `freezeHold=`, `freezeAge=` override FREEZE_DEFAULTS (`freezeAge=Infinity`: no cap).
 // Every autorun snapshot carries GPU ms/step and the frozen count, so the log is
 // the cost-vs-frozen curve.
+// `?shell=1` (implies freeze; M1.1e, UNVERIFIED on a GPU) takes frozen ragdolls out of
+// the solver entirely: active bodies collide with slab colliders over a heightfield of
+// the frozen records, frozen ragdolls draw instanced from their records, and impacts or
+// over-steep slopes re-promote the top ones (see shell.ts). `shellCell=`, `shellExtent=`,
+// `repose=` (deg), `shellCap=`, `shellSlack=`; `slabs=1` draws the slab colliders.
 
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial, WebGPURenderer, type Node, type NodeMaterial } from 'three/webgpu';
@@ -21,8 +26,10 @@ import { createToonMaterial, createToonRamp } from '../../render/toon';
 import { syncViewport } from '../../render/viewport';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PILE_DEFAULTS, PileSolver, type Body, type BodyReadback, type Joint } from '../../physics/avbd/solver';
-import { BODIES_PER_RAGDOLL, RAGDOLL_PARTS, addRagdoll } from '../../physics/avbd/ragdoll';
+import { BODIES_PER_RAGDOLL, RAGDOLL_PARTS, addRagdoll, type Ragdoll } from '../../physics/avbd/ragdoll';
 import { FreezeTracker, freezeRecord, recordPosition, type FreezeRule, type FrozenRecord } from '../../physics/avbd/freeze';
+import { centredGrid } from '../../physics/pile/heightfield.ts';
+import { FrozenDraw, GateShell, type ShellStats } from './shell.ts';
 
 // Muted gray-box flesh/cloth tones for the inked look; colour carries no meaning yet.
 const INK_PALETTE = [0xc9765b, 0xb5654d, 0xd08c6a, 0x9d5a47, 0xc27f66, 0xa86b55];
@@ -33,6 +40,8 @@ const BOXES_PER_RAGDOLL = BODIES_PER_RAGDOLL - 1;
 const GATE_RAGDOLLS = 500;
 const COMPRESSION_RAGDOLLS = 100;
 const MAX_BODIES = 8192;
+/** Shell mode: active ragdolls draw in list order, so their ink IDs start past every ragdoll index. */
+const ACTIVE_INK_BASE = 1024;
 
 const SPAWN_PER_LAYER = 25; // 5x5
 const SPAWN_GRID_SPACING = 2.3;
@@ -92,6 +101,8 @@ interface Snapshot {
   /** GPU-complete ms per step over the last autorun batch; null outside the autorun. */
   msPerStep: number | null;
   frozenRagdolls: number;
+  /** Shell mode only. */
+  shell?: ShellStats;
 }
 
 interface GateDriver {
@@ -110,6 +121,8 @@ interface GateDriver {
   state: () => Snapshot & { verdicts: Verdicts; ragdolls: number };
   /** Freeze tier counts; null when `?freeze=1` is off. */
   freezeStats: () => { rule: Readonly<FreezeRule>; frozenRagdolls: number; still: number; age: number; activeRagdolls: number } | null;
+  /** Active-shell counts; null when `?shell=1` is off. */
+  shellStats: () => ShellStats | null;
   tune: PileSolver['tune'];
 }
 
@@ -181,8 +194,13 @@ async function main(): Promise<void> {
     const v = Number.parseFloat(params.get(param) ?? '');
     if (!Number.isNaN(v)) freezeRule[key] = v;
   }
-  const freezer = params.get('freeze') === '1' ? new FreezeTracker<number>(freezeRule) : null;
+  const shellOn = params.get('shell') === '1';
+  const freezer = params.get('freeze') === '1' || shellOn ? new FreezeTracker<number>(freezeRule) : null;
   if (freezer) console.info(`[GATE] freeze tier on ${JSON.stringify(freezer.rule)}`);
+  const numParam = (name: string): number | undefined => {
+    const v = Number.parseFloat(params.get(name) ?? '');
+    return Number.isFinite(v) ? v : undefined;
+  };
   // Static ground slab; its top face sits at y = 0 under the visual plane.
   const groundBody = solver.addBox({ halfExtents: [50, 1, 50], position: [0, -1, 0], fixed: true });
 
@@ -192,18 +210,31 @@ async function main(): Promise<void> {
   // per person, so people separate but joints stay seamless. The box filter
   // excludes the ground by identity, not `fixed`: BodyMesh re-filters when bodies
   // are added, and frozen (fixed) ragdolls must keep drawing and keep their index.
-  const bodyMaterial = (inkId: Node<'uint'>): NodeMaterial => {
-    const m = look === 'ink' ? createToonMaterial(INK_PALETTE[0]!, ramp) : new MeshStandardNodeMaterial({ roughness: 0.8 });
-    if (look === 'ink') setInkId(m, float(inkId).add(1));
+  // `color` and `inkBase` serve the shell's draws; the default draw passes neither.
+  const bodyMaterial = (inkId: Node<'uint'>, color?: number, inkBase = 0): NodeMaterial => {
+    const m = look === 'ink'
+      ? createToonMaterial(color ?? INK_PALETTE[0]!, ramp)
+      : new MeshStandardNodeMaterial({ roughness: 0.8, ...(color !== undefined ? { color } : {}) });
+    if (look === 'ink') setInkId(m, float(inkId).add(1 + inkBase));
     return m;
   };
-  const boxes = solver.createMesh({ bodies: (b) => b.shape === 'box' && b !== groundBody, material: bodyMaterial(instanceIndex.div(BOXES_PER_RAGDOLL)) });
-  const heads = solver.createMesh({ bodies: 'sphere', material: bodyMaterial(instanceIndex) });
+  // Shell mode draws active ragdolls from lists kept ragdoll by ragdoll (bodies are
+  // removed and re-added, so slot order no longer groups a person's parts), with ink
+  // IDs past every ragdoll index; frozen ones draw from their records with ID r + 1.
+  const boxList: Body[] = [];
+  const headList: Body[] = [];
+  const boxes = shellOn
+    ? solver.createMesh({ bodies: boxList, material: bodyMaterial(instanceIndex.div(BOXES_PER_RAGDOLL), undefined, ACTIVE_INK_BASE) })
+    : solver.createMesh({ bodies: (b) => b.shape === 'box' && b !== groundBody, material: bodyMaterial(instanceIndex.div(BOXES_PER_RAGDOLL)) });
+  const heads = shellOn
+    ? solver.createMesh({ bodies: headList, material: bodyMaterial(instanceIndex, undefined, ACTIVE_INK_BASE) })
+    : solver.createMesh({ bodies: 'sphere', material: bodyMaterial(instanceIndex) });
   scene.add(boxes, heads);
   const ink = look === 'ink' ? createInkPipeline(renderer, scene, camera, { fullWidthDistance: 30 }) : null;
 
   const partOf = new Map<Body, { ragdoll: number; part: string }>();
-  const limbJoints: Joint[] = [];
+  /** Limb joints of ragdoll i (replaced when the shell rebuilds it). */
+  const limbJointsOf: Joint[][] = [];
   const firstWave = new Set<Body>();
   /** Bodies of ragdoll i, in RAGDOLL_PARTS order. */
   const ragdollBodies: Body[][] = [];
@@ -211,6 +242,19 @@ async function main(): Promise<void> {
   const frozenBodies = new Set<Body>();
   let ragdollsSpawned = 0;
   let simTime = 0;
+  const colorOf = (index: number): number => INK_PALETTE[index % INK_PALETTE.length]!;
+  /** Bookkeeping for ragdoll `index`'s (new) bodies: parts, colour, cohort, joints, shell draw lists. */
+  const adopt = (index: number, ragdoll: Ragdoll): void => {
+    const color = colorOf(index);
+    ragdoll.bodies.forEach((body, i) => {
+      partOf.set(body, { ragdoll: index, part: RAGDOLL_PARTS[i]! });
+      (body.shape === 'sphere' ? heads : boxes).setColor(body, color);
+      if (index < GATE_RAGDOLLS) firstWave.add(body);
+      if (shellOn) (body.shape === 'sphere' ? headList : boxList).push(body);
+    });
+    limbJointsOf[index] = ragdoll.limbJoints;
+    ragdollBodies[index] = ragdoll.bodies;
+  };
   // `local` positions the ragdoll within its wave; `index` keeps jitter and colour unique.
   const spawnRagdoll = (index: number, baseY: number, local = index): void => {
     const slot = local % SPAWN_PER_LAYER;
@@ -228,17 +272,50 @@ async function main(): Promise<void> {
       joints: jointMode,
       yieldForce,
     });
-    const color = INK_PALETTE[index % INK_PALETTE.length]!;
-    ragdoll.bodies.forEach((body, i) => {
-      partOf.set(body, { ragdoll: index, part: RAGDOLL_PARTS[i]! });
-      (body.shape === 'sphere' ? heads : boxes).setColor(body, color);
-      if (index < GATE_RAGDOLLS) firstWave.add(body);
-    });
-    limbJoints.push(...ragdoll.limbJoints);
-    ragdollBodies[index] = ragdoll.bodies;
+    adopt(index, ragdoll);
     freezer?.register(index, simTime);
     ragdollsSpawned++;
   };
+  const shellCell = numParam('shellCell');
+  const reposeDeg = numParam('repose');
+  const shellCap = numParam('shellCap');
+  const shell = shellOn
+    ? new GateShell(
+      {
+        solver,
+        joints: jointMode,
+        yieldForce,
+        colorOf,
+        bodiesOf: (r) => ragdollBodies[r] ?? [],
+        shelled: (r) => {
+          for (const list of [boxList, headList]) list.splice(0, list.length, ...list.filter((b) => b.alive));
+          for (const b of ragdollBodies[r] ?? []) frozenBodies.delete(b);
+        },
+        rebuilt: (r, ragdoll) => {
+          adopt(r, ragdoll);
+          frozen.delete(r);
+          freezer?.register(r, simTime);
+        },
+      },
+      new FrozenDraw(GATE_RAGDOLLS + COMPRESSION_RAGDOLLS, (inkId) => bodyMaterial(inkId, 0xffffff)),
+      {
+        grid: centredGrid(numParam('shellExtent') ?? 40, shellCell !== undefined ? { cell: shellCell } : {}),
+        repose: {
+          horizon: 30 * solver.deltaTime,
+          ...(reposeDeg !== undefined ? { reposeDeg } : {}),
+          ...(shellCap !== undefined ? { cap: shellCap } : {}),
+        },
+        slack: numParam('shellSlack') ?? 0,
+      },
+    )
+    : null;
+  if (shell) {
+    scene.add(shell.draw.boxes, shell.draw.heads);
+    if (params.get('slabs') === '1') {
+      scene.add(solver.createMesh({ bodies: shell.slabBodies, material: new MeshStandardNodeMaterial({ color: 0x3b6cff, transparent: true, opacity: 0.35 }) }));
+    }
+    console.info(`[GATE] active shell on: grid ${JSON.stringify(shell.hf.spec)}, slabs ${JSON.stringify(shell.columns.rule)}, repose ${JSON.stringify(shell.relaxer.rule)}`);
+  }
   for (let i = 0; i < GATE_RAGDOLLS; i++) spawnRagdoll(i, SPAWN_BASE_Y);
 
   let phase: GatePhase = 'raining';
@@ -274,9 +351,11 @@ async function main(): Promise<void> {
     });
     for (const d of freezer.update(simTime, samples)) {
       const bodies = ragdollBodies[d.group]!;
-      frozen.set(d.group, freezeRecord(d, simTime, samples.get(d.group)!));
+      const record = freezeRecord(d, simTime, samples.get(d.group)!);
+      frozen.set(d.group, record);
       solver.freeze(bodies);
       for (const b of bodies) frozenBodies.add(b);
+      shell?.pin(record);
     }
   };
 
@@ -336,6 +415,9 @@ async function main(): Promise<void> {
     };
     if (phase === 'poked') pokeWindowMaxSpeed = Math.max(pokeWindowMaxSpeed, maxSpeed);
     if (phase === 'compressing' && metrics.firstWaveMoving !== null) peakFirstWaveMoving = Math.max(peakFirstWaveMoving, metrics.firstWaveMoving);
+    // Shell pass last, still before any step: these metrics count re-promoted ragdolls
+    // as frozen (as read); the next sample sees them active.
+    shell?.update(dyn.filter((s) => !frozenBodies.has(s.body)));
   };
 
   const evaluateSettle = (m: Metrics, label: string): string => {
@@ -408,7 +490,8 @@ async function main(): Promise<void> {
             note = `bottom-50 mean y ${compressionBaselineMeanY.toFixed(3)} -> ${m.bottomMeanY.toFixed(3)}`;
           }
           note += ` | wave set at most ${(peakFirstWaveMoving * 100).toFixed(1)}% of the settled pile moving`;
-          if (freezer) note += ` | freeze on: ${frozen.size} ragdolls frozen, and frozen bodies do not compress (re-promotion is M1.1e)`;
+          if (freezer && !shell) note += ` | freeze on: ${frozen.size} ragdolls frozen, and frozen bodies do not compress (re-promotion is M1.1e)`;
+          if (shell) note += ` | shell on: ${frozen.size} ragdolls frozen (frozen bodies do not compress) ${JSON.stringify(shell.stats())}`;
           verdicts.compression = `${evaluateSettle(m, 'compression')} | ${note}`;
           console.info(`[GATE compression] ${note}`);
           setPhase('compression-evaluated', 'compression verdict recorded');
@@ -429,8 +512,11 @@ async function main(): Promise<void> {
     metrics,
     msPerStep: lastMsPerStep === null ? null : +lastMsPerStep.toFixed(2),
     frozenRagdolls: frozen.size,
+    ...(shell ? { shell: shell.stats() } : {}),
   });
 
+  const shellLine = (st: ShellStats): string =>
+    `shell: ${st.shelled} shelled  ${st.pinned} pinned (${st.waitingOnBury} wait, ${st.offGrid} off grid)  ${st.slabs} slabs  ${st.promoted} re-promoted (max lift ${st.maxLift} m)  queue ${st.queued}`;
   const verdictClass = (v: string): string => (v.startsWith('PASS') ? 'pass' : v.startsWith('FAIL') ? 'fail' : 'pending');
   let lastFrameMs = 0;
   const renderHud = (): void => {
@@ -441,6 +527,7 @@ async function main(): Promise<void> {
       m ? `speed mean ${m.meanSpeed.toFixed(3)} max ${m.maxSpeed.toFixed(2)} m/s  settled ${(m.settledFraction * 100).toFixed(1)}%` : 'sampling...',
       m ? `pile ${m.pileHeight.toFixed(2)} m  spread r90 ${m.spreadRadius.toFixed(2)} m  repose ~${m.angleOfReposeDeg.toFixed(1)} deg` : '',
       freezer ? `freeze: ${frozen.size} ragdolls frozen  ${m ? m.activeBodies : '?'} bodies active${lastMsPerStep === null ? '' : `  step ${lastMsPerStep.toFixed(1)} ms`}` : '',
+      shell ? shellLine(shell.stats()) : '',
       `settle:   <span class="${verdictClass(verdicts.settle)}">${verdicts.settle}</span>`,
       `poke:     <span class="${verdictClass(verdicts.poke)}">${verdicts.poke}</span>`,
       `compress: <span class="${verdictClass(verdicts.compression)}">${verdicts.compression}</span>`,
@@ -506,7 +593,7 @@ async function main(): Promise<void> {
     },
     bends: async () => {
       await solver.readJoints();
-      const deg = limbJoints.map((j) => (j.bend * 180) / Math.PI).sort((a, b) => a - b);
+      const deg = limbJointsOf.flat().map((j) => (j.bend * 180) / Math.PI).sort((a, b) => a - b);
       const at = (p: number): number => +(deg[Math.floor((deg.length - 1) * p)] ?? 0).toFixed(1);
       return { joints: deg.length, median: at(0.5), p90: at(0.9), max: at(1), over30: deg.filter((d) => d > 30).length };
     },
@@ -515,6 +602,7 @@ async function main(): Promise<void> {
     pause: (p = true) => { paused = p; },
     state: () => ({ ...snapshot(), verdicts: { ...verdicts }, ragdolls: ragdollsSpawned }),
     tune: (t) => solver.tune(t),
+    shellStats: () => shell?.stats() ?? null,
     freezeStats: () => {
       if (!freezer) return null;
       const records = [...frozen.values()];

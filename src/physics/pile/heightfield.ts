@@ -239,12 +239,6 @@ export interface CellEntry<K> {
   bottom: number;
 }
 
-/** A body as the shell sees it for burial checks: a bounding sphere. */
-export interface Sphere {
-  position: ArrayLike<number>;
-  radius: number;
-}
-
 export class HeightField<K> {
   readonly spec: GridSpec;
   private readonly heights: Float64Array;
@@ -352,29 +346,22 @@ export class HeightField<K> {
   }
 
   /**
-   * Whether adding `footprint` would raise a cell's collider top into one of
-   * `bodies` (active bodies, as bounding spheres): the shell would then bury them.
-   * Only cells the footprint raises are judged, at their quantized new top.
+   * Whether adding `footprint` would raise a cell's collider top (quantized) above
+   * the lowest point of an active body in that cell, burying it. `bodies` are the
+   * active bodies' own footprints (rasterizeShape at their read pose). Only cells
+   * the footprint raises are judged; `slack` (m) forgives that much overlap.
    */
-  wouldBury(footprint: Footprint, bodies: readonly Sphere[]): boolean {
-    const { cell: size, originX, originZ } = this.spec;
-    for (let k = 0; k < footprint.cells.length; k++) {
-      const cell = footprint.cells[k]!;
-      const old = this.height(cell);
+  wouldBury(footprint: Footprint, bodies: readonly Footprint[], slack = 0): boolean {
+    const lids = new Map<number, number>();
+    footprint.cells.forEach((cell, k) => {
       const top = footprint.top[k]!;
-      if (top <= old) continue;
-      const lid = quantizeUp(this.spec, top);
-      const i = cell % this.spec.nx;
-      const j = (cell - i) / this.spec.nx;
-      const x0 = originX + i * size;
-      const z0 = originZ + j * size;
-      for (const b of bodies) {
-        const px = b.position[0] ?? 0, py = b.position[1] ?? 0, pz = b.position[2] ?? 0;
-        const dx = Math.max(x0 - px, 0, px - (x0 + size));
-        const dz = Math.max(z0 - pz, 0, pz - (z0 + size));
-        const d2 = dx * dx + dz * dz;
-        if (d2 >= b.radius * b.radius) continue;
-        if (py - Math.sqrt(b.radius * b.radius - d2) < lid) return true;
+      if (top > this.height(cell)) lids.set(cell, quantizeUp(this.spec, top) - slack);
+    });
+    if (lids.size === 0) return false;
+    for (const b of bodies) {
+      for (let k = 0; k < b.cells.length; k++) {
+        const lid = lids.get(b.cells[k]!);
+        if (lid !== undefined && b.bottom[k]! < lid) return true;
       }
     }
     return false;
