@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audio bus bench</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; background: #111; color: #ddd; margin: 2rem; max-width: 46rem; }
+    button { font: inherit; margin: 0.2rem 0.4rem 0.2rem 0; padding: 0.35rem 0.8rem; background: #222; color: #ddd; border: 1px solid #555; border-radius: 4px; }
+    button:focus-visible { outline: 2px solid #c33; outline-offset: 2px; }
+    #log { white-space: pre-wrap; font: 13px/1.4 ui-monospace, monospace; color: #aaa; }
+  </style>
+</head>
+<body>
+  <h1>Audio bus bench</h1>
+  <p>Test page for <code>tools/audio/browser.mts</code>, and a listening bench. Sound is off until you press Start.</p>
+  <p>
+    <button id="start" type="button">Start sound</button>
+    <button id="mute" type="button">Mute</button>
+  </p>
+  <p>
+    <button data-play="ground" type="button">One body, ground</button>
+    <button data-play="pile" type="button">One body, pile</button>
+    <button data-play="witness" type="button">Witness pace (8/s, 10 s)</button>
+    <button data-play="thousand" type="button">A thousand (10 s)</button>
+  </p>
+  <p>
+    <button data-ring="20000" type="button">Ring: 20,000</button>
+    <button data-ring="1816114332" type="button">Ring: 1.82 billion</button>
+    <button data-ring="0" type="button">Ring: 0</button>
+    <button data-play="wind" type="button">Wind on/off</button>
+    <button data-play="aftermath" type="button">Aftermath</button>
+  </p>
+  <div id="log" role="log" aria-live="polite"></div>
+  <script type="module" src="/offline.js"></script>
+</body>
+</html>
