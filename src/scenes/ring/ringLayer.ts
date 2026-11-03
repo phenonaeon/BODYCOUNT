@@ -71,11 +71,11 @@ function poseGeometry(pose: PoseName, headSegments: number): BufferGeometry {
   const one = new Vector3(1, 1, 1);
   const limb = (half: readonly number[], pivot: Vector3, side: number, a: readonly number[], b: readonly number[]): void => {
     // Hangs along -Y from its pivot; +z swings a right limb outward, -x swings it forward (+Z).
-    const q1 = new Quaternion().setFromEuler(new Euler(a[0]!, 0, side * a[1]!));
+    const q1 = new Quaternion().setFromEuler(new Euler(a[0], 0, side * a[1]!));
     const down = new Vector3(0, -half[1]!, 0);
     box(half, new Matrix4().compose(pivot.clone().add(down.clone().applyQuaternion(q1)), q1, one));
     const joint = pivot.clone().add(down.clone().multiplyScalar(2).applyQuaternion(q1));
-    const q2 = q1.clone().multiply(new Quaternion().setFromEuler(new Euler(b[0]!, 0, side * b[1]!)));
+    const q2 = q1.clone().multiply(new Quaternion().setFromEuler(new Euler(b[0], 0, side * b[1]!)));
     box(half, new Matrix4().compose(joint.add(down.clone().applyQuaternion(q2)), q2, one));
   };
   box(TRUNK_HALF, new Matrix4());
