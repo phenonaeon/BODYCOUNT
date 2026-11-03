@@ -102,6 +102,8 @@ export interface LineLayer {
   readonly group: Group;
   /** Shows the tier for this altitude and hides fine buckets beyond the horizon. */
   update: (altitude: number, eye: { x: number; y: number; z: number }) => void;
+  /** Frees the GPU geometry (materials are the caller's). Remove `group` first. */
+  dispose: () => void;
   readonly stats: { segments: { coarse: number; fine: number }; objects: number };
 }
 
@@ -132,6 +134,7 @@ export function createLineLayer(
   const segments = { coarse: 0, fine: 0 };
   let objects = 0;
   const cullable: { obj: LineSegments2; center: Vec3d; radius: number }[] = [];
+  const geometries: LineSegmentsGeometry[] = [];
   for (const tier of ['coarse', 'fine'] as const) {
     const perFace = tier === 'fine' ? fineChunks : 1;
     const centers = buildGlobeChunks(perFace, 1).map((c) => c.center);
@@ -141,6 +144,7 @@ export function createLineLayer(
       perChunk.forEach((positions, i) => {
         if (positions.length === 0) return;
         const geometry = new LineSegmentsGeometry().setPositions(new Float32Array(positions));
+        geometries.push(geometry);
         const obj = new LineSegments2(geometry, material);
         const c = centers[i]!;
         obj.position.set(c[0], c[1], c[2]);
@@ -163,6 +167,9 @@ export function createLineLayer(
       groups.fine.visible = showFine;
       groups.coarse.visible = !showFine;
       if (showFine) for (const b of cullable) b.obj.visible = !beyondHorizon(b.center, b.radius, eye);
+    },
+    dispose: () => {
+      for (const g of geometries) g.dispose();
     },
     stats: { segments, objects },
   };

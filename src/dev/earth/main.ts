@@ -1,6 +1,6 @@
 // Earth bench (todo M1.3, M1.4): the stylized Earth with the corpus's
-// tombstones, accomplices and source cards. Reversed-Z and floating origin,
-// to be judged against style bible §16 at every altitude.
+// tombstones, accomplices, harm extents and source cards. Reversed-Z and
+// floating origin, to be judged against style bible §16 at every altitude.
 // Dev-only page (/src/dev/earth/index.html).
 //   ?lon=&lat=&alt=(m)&tilt=(rad)  initial view (default: over Bhopal)
 //   ?view=final|edges|normal|depth|id  ink debug views (keys 1-5)
@@ -21,6 +21,8 @@ import { createGlobe } from '../../scenes/earth/globe.ts';
 import { createLineLayer, createSurfaceLines, lineMaterial, SURFACE_LINE_TOLERANCE, type LineLayer } from '../../scenes/earth/lines.ts';
 import { createMarkerLayer, projectMarkers } from '../../scenes/earth/markers.ts';
 import { accompliceArcs, approachedEvent } from '../../scenes/earth/placement.ts';
+import { createExtentLayer, type ExtentLayer } from '../../scenes/earth/extentLayer.ts';
+import { buildExtents, type Extent } from '../../scenes/earth/extents.ts';
 import { loadCorpus } from '../../data/load.ts';
 import { createSourceCard } from '../../ui/sourceCard.ts';
 
@@ -53,6 +55,8 @@ declare global {
       /** Clicks at a canvas pixel, as a user would. Returns the picked event id. */
       clickAt: (x: number, y: number) => string | null;
       markers: ReturnType<typeof createMarkerLayer>;
+      /** Harm extents: geometry (with reading notes in `issues`) and line counts. */
+      extents: { data: readonly Extent[]; stats: ExtentLayer['stats'] };
       events: ReturnType<typeof loadCorpus>['events'];
       frames: number;
     };
@@ -106,6 +110,14 @@ async function main(): Promise<void> {
   const { events } = loadCorpus();
   const markers = createMarkerLayer(events);
   scene.add(...markers.meshes);
+  // Harm extents (polygons and polylines) are always drawn, like the arcs: faint
+  // everywhere, bright for the lit event. Added before the arcs so arcs win ties.
+  const extentData = buildExtents(events);
+  const extents = createExtentLayer(extentData);
+  overlayWorld.add(extents.group);
+  const extentErrors = extentData.flatMap((x) => x.issues.filter((i) => i.level === 'error').map((i) => `${x.id}: ${i.message}`));
+  if (extentErrors.length > 0) console.warn(`[EARTH] extent errors:\n${extentErrors.join('\n')}`);
+  console.info(`[EARTH] extents: ${JSON.stringify(extents.stats)}`);
   // Every accomplice is tied to its primary (D-011): faint arcs always, bright for the selection.
   // Faint by design (D-011): present everywhere, never a flight-path graphic.
   // Faint by colour, not width: a sub-pixel line drops pixels and turns into dashes.
@@ -127,7 +139,11 @@ async function main(): Promise<void> {
     if (event === litEvent) return;
     litEvent = event;
     markers.select(event);
-    if (litArcs) overlayWorld.remove(litArcs.group);
+    extents.light(event);
+    if (litArcs) {
+      overlayWorld.remove(litArcs.group);
+      litArcs.dispose();
+    }
     litArcs = null;
     if (event === null) return;
     const lines = accompliceArcs(markers.markers, (m) => m.event === event);
@@ -184,6 +200,7 @@ async function main(): Promise<void> {
     const cullEye = window.__earth?.noCull ? NO_CULL : origin.eye;
     lines.update(controller.state.altitude, cullEye);
     arcs.update(controller.state.altitude, cullEye);
+    extents.update(controller.state.altitude, cullEye);
     litArcs?.update(controller.state.altitude, cullEye);
     globe.update(cullEye);
     approached = approachedEvent(markers.markers, [origin.eye.x, origin.eye.y, origin.eye.z], approached);
@@ -280,6 +297,7 @@ async function main(): Promise<void> {
       return event === null ? null : events[event]!.id;
     },
     markers,
+    extents: { data: extentData, stats: extents.stats },
     events,
     frames: 0,
   };
