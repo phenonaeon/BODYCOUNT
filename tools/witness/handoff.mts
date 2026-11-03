@@ -13,6 +13,7 @@ import {
   anchorSlip, facingYaw, heroSample, jointAnchors, maxPartSpeed, mulQuat, normalizeQuat, partFromRapier,
   poseStrain, posedRagdollPlan, rigidParts, rotateVec, turnAngle, yawQuat, type PartState,
 } from '../../src/physics/rapier/ragdollLayout.ts';
+import * as SHAPE from '../../src/physics/avbd/ragdollShape.ts';
 import { PileSurface } from '../../src/scenes/witness/pileSurface.ts';
 import { LAUNCH_DEFAULTS, PILE_SHAPE, pileHeightAt, planLaunches } from '../../src/scenes/witness/ballistic.ts';
 import { PROMOTION_DEFAULTS, minPromoteHeight, promotionTrigger, type HeroPhase, type Quat, type Vec3 } from '../../src/physics/promotion.ts';
@@ -32,34 +33,27 @@ const randomVec = (scale: number): Vec3 => [(random() - 0.5) * 2 * scale, (rando
 const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------------------
-console.log('# layout mirrors src/physics/avbd/ragdoll.ts');
+console.log('# layout mirrors src/physics/avbd/ragdollShape.ts (the table ragdoll.ts builds from)');
 {
+  const same = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) < 1e-12);
+  check(same(SHAPE.TRUNK_HALF, TRUNK_HALF) && same(SHAPE.ARM_HALF, ARM_HALF) && same(SHAPE.LEG_HALF, LEG_HALF), 'half extents match (trunk, arm, leg)');
+  check(SHAPE.HEAD_RADIUS === HEAD_RADIUS, `head radius ${HEAD_RADIUS} matches`);
+  check(JSON.stringify(SHAPE.RAGDOLL_PARTS) === JSON.stringify(PART_NAMES), 'part order matches RAGDOLL_PARTS');
+  check(PARTS.every((p, i) => {
+    const s = SHAPE.PART_SHAPES[i]!;
+    return s.kind === p.shape && (s.kind === 'sphere' ? s.radius === p.radius : same(s.half, p.half));
+  }), 'part shapes match PART_SHAPES');
+  check(PARTS.every((p, i) => same(p.offset, SHAPE.PART_OFFSETS[i]!)), 'upright part offsets match PART_OFFSETS');
+  const shapeJoints = [SHAPE.NECK_JOINT, ...SHAPE.LIMB_JOINTS];
+  check(JOINTS.length === shapeJoints.length && JOINTS.every((j, i) => {
+    const s = shapeJoints[i]!;
+    return j.a === s.a && j.b === s.b && same(j.anchorA, s.anchorA) && same(j.anchorB, s.anchorB);
+  }), 'joints (neck, then limbs) match NECK_JOINT + LIMB_JOINTS');
+  // Masses still live in ragdoll.ts (not in the shape table): read them as text.
   const src = readFileSync(join(root, 'src', 'physics', 'avbd', 'ragdoll.ts'), 'utf8');
-  const vec = (name: string): number[] | null => {
-    const m = new RegExp(`export const ${name}: Vec3 = \\[([^\\]]+)\\]`).exec(src);
-    return m ? m[1]!.split(',').map(Number) : null;
-  };
-  const same = (a: readonly number[] | null, b: readonly number[]): boolean => a !== null && a.length === b.length && a.every((v, i) => v === b[i]);
-  check(same(vec('TRUNK_HALF'), TRUNK_HALF) && same(vec('ARM_HALF'), ARM_HALF) && same(vec('LEG_HALF'), LEG_HALF), 'half extents match (trunk, arm, leg)');
-  check(new RegExp(`export const HEAD_RADIUS = ${HEAD_RADIUS};`).test(src), `head radius ${HEAD_RADIUS} matches`);
   const massText = /const MASS = \{([^}]+)\}/.exec(src)?.[1] ?? '';
   const masses = Object.fromEntries([...massText.matchAll(/(\w+): ([\d.]+)/g)].map((m) => [m[1], Number(m[2])]));
-  check(JSON.stringify(masses) === JSON.stringify(MASS), `part masses match (${JSON.stringify(masses)})`);
-  const partsText = /export const RAGDOLL_PARTS = \[([^\]]+)\]/.exec(src)?.[1] ?? '';
-  const parts = [...partsText.matchAll(/'(\w+)'/g)].map((m) => m[1]);
-  check(JSON.stringify(parts) === JSON.stringify(PART_NAMES), 'part order matches RAGDOLL_PARTS');
-  const bodiesText = /return \{ bodies: \[([^\]]+)\]/.exec(src)?.[1] ?? '';
-  check(bodiesText.replace(/\s/g, '') === 'trunk,head,lUpper,lFore,rUpper,rFore,lThigh,lShin,rThigh,rShin', 'Ragdoll.bodies order is trunk, head, then limbs (the order PARTS uses)');
-  for (const line of [
-    'const shoulderY = TRUNK_HALF[1] * 0.58;', 'const shoulderX = TRUNK_HALF[0] + 0.06;', 'const hipY = -TRUNK_HALF[1] + 0.22;', 'const hipX = 0.17;',
-    "solver.addJoint(trunk, head, { kind: 'fixed', anchorA: [0, TRUNK_HALF[1], 0], anchorB: [0, -HEAD_RADIUS, 0] });",
-    'limb(trunk, lUpper, [-shoulderX, shoulderY, 0], [0, ARM_HALF[1], 0]),', 'limb(lUpper, lFore, [0, -ARM_HALF[1], 0], [0, ARM_HALF[1], 0]),',
-    'limb(trunk, rUpper, [shoulderX, shoulderY, 0], [0, ARM_HALF[1], 0]),', 'limb(rUpper, rFore, [0, -ARM_HALF[1], 0], [0, ARM_HALF[1], 0]),',
-    'limb(trunk, lThigh, [-hipX, hipY, 0], [0, LEG_HALF[1], 0]),', 'limb(lThigh, lShin, [0, -LEG_HALF[1], 0], [0, LEG_HALF[1], 0]),',
-    'limb(trunk, rThigh, [hipX, hipY, 0], [0, LEG_HALF[1], 0]),', 'limb(rThigh, rShin, [0, -LEG_HALF[1], 0], [0, LEG_HALF[1], 0]),',
-    'box(ARM_HALF, [side * shoulderX, shoulderY - ARM_HALF[1], 0], DENSITY.upperArm),', 'box(ARM_HALF, [side * shoulderX, shoulderY - 3 * ARM_HALF[1], 0], DENSITY.forearm),',
-    'box(LEG_HALF, [side * hipX, hipY - LEG_HALF[1], 0], DENSITY.thigh),', 'box(LEG_HALF, [side * hipX, hipY - 3 * LEG_HALF[1], 0], DENSITY.shin),',
-  ]) check(src.includes(line), `ragdoll.ts still has: ${line}`);
+  check(JSON.stringify(masses) === JSON.stringify(MASS), `part masses match ragdoll.ts (${JSON.stringify(masses)})`);
 
   const volume = PARTS.reduce((s, p) => s + p.mass / p.density, 0);
   check(Math.abs(volume - PILE_SHAPE.bodyVolume) < 5e-4, `body volume ${volume.toFixed(4)} m³ = ballistic.ts's ${PILE_SHAPE.bodyVolume}`);

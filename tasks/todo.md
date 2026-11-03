@@ -200,7 +200,16 @@
   - Ballistic: launch ring 15–27 m from a 20° repose cone; launch ≤ 20 m/s (5% of Rapier's 400 u/s cap). The binding limit is the pile impact speed (20 m/s per 1/60 s step, **unverified**: needs a bombardment probe in the gate).
   - Promotion: queued → flight → promoted. Hero cap 32, pile budget 500. Handoff happens just before the pile surface (≥ 2.6 m), since Rapier cannot see the pile.
   - **9 open questions for you** in `tasks/witness-design-2026-11-03.md`, including a **Bhopal data conflict**: the interpolated timeline sums to 47,850 vs the taxonomy mid of 20,000.
-  - Next: Rapier hero world + Bhopal ground scene + handoff, in a bench.
+- *Bench built 2026-11-03 (01fcf54; unverified on GPU):* `/src/dev/witness/index.html`; `?auto=1` → `__witnessReport`.
+  - Rapier 0.20 heroes (`physics/rapier/heroWorld.ts`, the only Rapier import; ground-only collision groups) fly the 489-body Bhopal plan through the promotion ledger.
+  - Handoff to the pile as posed ragdolls (`physics/rapier/handoff.ts`): each part keeps its own velocity and spin. The trigger surface is max(cone, real-pile height grid). Freeze tier on by default.
+  - HUD "1 body = 41 deaths"; eye-height camera 48 m south.
+  - `witness:test` now 116 checks. The layout is checked against `avbd/ragdollShape.ts`, the canonical table since M1.1e.
+  - **Needs you (GPU):** an `?auto=1` run. Record handoff max impact / pose turn / anchor gap, pile `maxResidentSpeed` (the 20 m/s bombardment probe), step ms and Rapier ms. Then look at flight → landing under ink.
+  - Open:
+    - Q8, the flight pose as plastic rest. `PileSolver.JointDesc.rest` now exists (M1.1e), so `addPosedRagdoll` could pass `restBetween` once you rule.
+    - Fold `ragdollLayout.ts`'s masses into `ragdollShape.ts`.
+  - ~~Next: Rapier hero world + Bhopal ground scene + handoff, in a bench.~~ done below.
 - [ ] Ground scene at Bhopal.
 - [ ] Ballistic emission with Rapier 0.20 heroes (check launch speeds against the 400 u/s per-substep cap).
 - [ ] Promotion to AVBD on pile contact; island sleep settles the heap.
