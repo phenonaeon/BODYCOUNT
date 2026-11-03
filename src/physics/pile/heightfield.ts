@@ -117,7 +117,7 @@ export function rasterizeBox(spec: GridSpec, centre: ArrayLike<number>, rotation
   for (let a = 0; a < 8; a++) {
     const s = [a & 1 ? 1 : -1, a & 2 ? 1 : -1, a & 4 ? 1 : -1];
     const p: [number, number, number] = [c[0]!, c[1]!, c[2]!];
-    for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) p[d] += s[k]! * h[k]! * ax[k]![d]!;
+    for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) p[d] = p[d]! + s[k]! * h[k]! * ax[k]![d]!;
     corners.push(p);
   }
   const xs = corners.map((p) => p[0]);
