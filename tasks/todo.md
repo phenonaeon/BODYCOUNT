@@ -199,6 +199,13 @@
 - [ ] Promotion to AVBD on pile contact; island sleep settles the heap.
 
 **M1.6 Ring minimum.**
+- *Math + layer built 2026-11-03 (e506b6f; `npm run ring:test`, 59 checks, in CI; render module and bench never run).*
+  - `src/scenes/ring/{orbit,ring,legend,ringLayer}.ts`. The bench at `/src/dev/ring/index.html` takes `?ring=equator`, `?schedule=1` and `?visited=k`, with `window.__ring`.
+  - Ring at 500 km (period 94.62 min), 25,421,529 slots per lap at 1.7 m. The default plane passes over the first site (23.1° for Bhopal).
+  - **1:1 forever:** death i owns slot i. Bhopal is 34 km (0.08% of a lap); the counted corpus is 1.82 B deaths, 71 laps stacked as braided tubes 14 m apart.
+  - The kinematic transfer is continuous at hand-off. 7 braided strands move with co-moving shepherding fields; fixed fields shook bodies at hundreds of m/s², which a test now guards.
+  - Draw unit: 1 figure = 10ⁿ deaths, nested, ≥12 px. Unknown counts add no slots and are listed by name (D-020).
+  - **11 open questions for you** in `tasks/ring-design-2026-11-03.md`: ring plane, the honest 34 km fleck after one event, the 166 km-tall figures needed at orbit, lap layout, phasing, colour, double counting.
 - [ ] Transfer to instanced orbital ring, log-compressed legend; zoom-out shows it.
 
 - [ ] **M1 exit:** one unbroken Bhopal run, from orbital to tombstone to ground to pile to ring to orbital. 500 bodies, perf HUD numbers recorded, committed and tagged `m1-thread`.

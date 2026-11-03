@@ -42,5 +42,8 @@ jobs:
       - name: Journalism + accessibility data check
         run: npm run ui:journalism
 
+      - name: Ring math check
+        run: npm run ring:test
+
       - name: Production build
         run: npm run build
