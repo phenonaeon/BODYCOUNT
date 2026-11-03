@@ -55,6 +55,36 @@ Four parallel research passes: reduced-DOF bodies, pile-as-surface, solver cost 
 - **The same 5k-body pile on three-avbd here:** ~88 ms at 4 substeps, ~22 ms at 1 substep, against our ~400 ms. That is **5–18× faster**, before any shell/core or DOF reduction.
 - **Open question:** whether three-avbd piles need 4 substeps. D-014 found webphysics did. It needs a spike with our ragdoll pile.
 
+## Spike 2026-11-02: the gate pile on three-avbd (branch `spike/three-avbd`)
+
+**Setup:** `src/dev/spike-avbd/` with three-avbd 0.3.0 from npm, installed with `--ignore-scripts`.
+- Same ragdoll as the gate: 10 segments, same sizes, same masses via density, friction 0.62.
+- Same 5×5 × 20-layer spawn column, 500 ragdolls = 5,000 bodies.
+- 1 substep (dt 1/60), 10 iterations, no sleep, no damping (three-avbd has neither).
+- Measured on the dev laptop (Maxwell), browser pane visible, pile full at t≈9.5.
+
+| run | ms/step total | CPU ms/step | settled | max m/s | >1 m/s | spinners | permanent bend (limb joints) |
+|---|---|---|---|---|---|---|---|
+| **ours** (gate, limits on, 4 sub, sleep) at t=9 | **~400** | **222** | 19% | 6.1 | — | — | — |
+| ours at t=20 (run C) | | | 77.7% | 3.5 | 72 | 6 | — |
+| ball joints, t=9.5 | 43 | 0.26 | 95.9% | 2.07 | 9 | 0 | — |
+| ball joints, t=20 | | | 96.4% | 4.22 | 31 | 3 | — |
+| **plastic, yield 40**, t=9.5 | **30–36** | 0.15 | **99.9–100%** | **0.07–0.32** | 0 | 0 | median 9°, p90 49°, max 166°; 734/4,000 >30° |
+| plastic, yield 15, t=9.4 | 35 | 0.18 | 96.9% | 3.96 | 63 | 0 | median 25°, p90 104°; 1,769/4,000 >30° |
+
+**Verdict:**
+- **The webphysics build is the problem.** The same pile costs ~11–13× less on three-avbd here, with ~1,000× less CPU time.
+- **One substep is enough.** That retires D-014's substeps≥4 condition for this solver.
+- **Plastic joints settle the pile without sleep.** Yield 40 meets the settle gate's speed criteria (≥90% settled, ≤1 m/s) at t=9.5, which our build never did.
+- **The yield force is the dial between flex and settling.** D-019's "uncanny flex" sits somewhere in 15–40; damping (on three-avbd's 0.5 roadmap, or ported by us) should let the softer end settle too.
+- **Plastic fixed joints may replace our swing/twist limits entirely.** A limb holds its pose until overloaded, then bends past anatomy and stays bent: the D-019 metaphor directly.
+- **Still a gap:** at ~30 ms/step this laptop still misses 60 fps for 5,000 bodies. On a 3060-class GPU (est. 8–10×, unverified) it would be ~3–4 ms. The active-shell budget therefore stands: freeze settled ragdolls, and every ragdoll pays only while it is moving.
+- **Not checked yet:**
+  - The look under the ink pass, and the human §16 judgement of uncanny-vs-comic.
+  - Visible-tab fps with rendering included.
+  - The 0.4.0 API from GitHub (npm has only 0.3.0).
+  - Poke/compression behaviour.
+
 ## 4. Proposed fix (needs a decision record if accepted)
 
 1. **Measure first (~1 session):**
