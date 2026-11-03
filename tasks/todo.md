@@ -187,6 +187,13 @@
     - `GlobeControls` spike (M1.3); it needs your hands on it.
 
 **M1.5 Witness skeleton.**
+- *Logic layer built 2026-11-03 (518ce48, node-tested, unverified in engines):* `src/scenes/witness/{stage,emission,ballistic,rng}.ts` + `src/physics/promotion.ts`; `npm run witness:test` (53 checks, Bhopal end to end, in CI).
+  - Stage: local ENU frame at the event GPS, round-trip < 1e-6 mm.
+  - Emission: count = mid/high/low. 1:1 up to 500 bodies, then 1 body = k deaths, summing exactly. **Bhopal = 489 bodies at 1 body = 41 deaths; the card must say so.** Body 0 is the identifiable life (Q1), flagged `unsourced`. The 14 uncounted events produce no bodies (D-020). Pacing follows the timeline shape: 8 s opener + 120 s, a 50/50 calendar/death-time blend.
+  - Ballistic: launch ring 15–27 m from a 20° repose cone; launch ≤ 20 m/s (5% of Rapier's 400 u/s cap). The binding limit is the pile impact speed (20 m/s per 1/60 s step, **unverified**: needs a bombardment probe in the gate).
+  - Promotion: queued → flight → promoted. Hero cap 32, pile budget 500. Handoff happens just before the pile surface (≥ 2.6 m), since Rapier cannot see the pile.
+  - **9 open questions for you** in `tasks/witness-design-2026-11-03.md`, including a **Bhopal data conflict**: the interpolated timeline sums to 47,850 vs the taxonomy mid of 20,000.
+  - Next: Rapier hero world + Bhopal ground scene + handoff, in a bench.
 - [ ] Ground scene at Bhopal.
 - [ ] Ballistic emission with Rapier 0.20 heroes (check launch speeds against the 400 u/s per-substep cap).
 - [ ] Promotion to AVBD on pile contact; island sleep settles the heap.

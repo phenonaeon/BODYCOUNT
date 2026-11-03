@@ -36,5 +36,8 @@ jobs:
       - name: Freeze-tier policy check
         run: npm run physics:freeze
 
+      - name: Witness logic check
+        run: npm run witness:test
+
       - name: Production build
         run: npm run build
