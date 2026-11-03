@@ -50,5 +50,8 @@ jobs:
       - name: Ring math check
         run: npm run ring:test
 
+      - name: Audio logic check
+        run: npm run audio:test
+
       - name: Production build
         run: npm run build

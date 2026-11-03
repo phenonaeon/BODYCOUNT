@@ -23,7 +23,9 @@
     "physics:shell": "node tools/physics/shell.mts",
     "witness:test": "node tools/witness/witness.mts",
     "ui:journalism": "node tools/ui/journalism.mts",
-    "ring:test": "node tools/ring/ring.mts"
+    "ring:test": "node tools/ring/ring.mts",
+    "audio:test": "node tools/audio/audio.mts",
+    "audio:browser": "node tools/audio/browser.mts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.20.0",

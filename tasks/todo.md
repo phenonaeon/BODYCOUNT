@@ -247,6 +247,14 @@
 - [ ] Reaper intro + Reaper Eye Counter, including **full shader warm-up** during the intro.
 - [ ] Impact-frame grammar, pacing from timeline data, aftermath silence.
 - [ ] Web Audio bus (D-016): impact layers, impact-bed collapse, ring sub-bass. No drums.
+  - *Built 2026-11-03 (7599bb7; `npm run audio:test` 61 checks in CI; `npm run audio:browser` 26 offline-render checks in headless Chromium, local only; **never listened to**):* `src/audio/{index,bus,voices,impact,ring,ambience,dsp,param}.ts`.
+    - Procedural, noise-only body impacts (no tones, no samples) through 16 HRTF voices. Above the cap, only impacts 6 dB over the stream mean keep a voice; the rest fold into a rate-tracking impact bed.
+    - Ring sub-bass on a log scale of visited deaths (−42 → −14 dB, 34 → 27 Hz).
+    - Aftermath: a 0.8 s hold, then a 2.4 s duck to digital silence.
+    - Sound stays off until a gesture; master mute; output ceiling −1.47 dBFS.
+    - **Not wired** into the scenes (wiring notes in `src/audio/index.ts`).
+    - **11 open questions** in `tasks/audio-design-2026-11-03.md`: what a thousand sounds like, the bone click, the 27–34 Hz ring being inaudible on laptops, how total the aftermath silence is.
+    - Listening bench: `AUDIO_KEEP_OPEN=1 node tools/audio/browser.mts`.
 - [ ] **Journalism surface** (Q3): source cards to standard, methodology page, corrections log, content note, pause/exit/"show as number".
   - *Data layer built 2026-11-03 (d6d56b7; `npm run ui:journalism`, 55 checks, in CI; never run in a browser or screen reader).*
     - `src/data/{counts,inline,textEquivalent,numberMode,corrections,loadCorrections,methodology}.ts`; `BODYCOUNT-corrections.md` (canonical log, empty).
