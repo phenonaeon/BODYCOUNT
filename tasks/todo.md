@@ -255,6 +255,12 @@
     - **Not wired** into the scenes (wiring notes in `src/audio/index.ts`).
     - **11 open questions** in `tasks/audio-design-2026-11-03.md`: what a thousand sounds like, the bone click, the 27–34 Hz ring being inaudible on laptops, how total the aftermath silence is.
     - Listening bench: `AUDIO_KEEP_OPEN=1 node tools/audio/browser.mts`.
+    - *Wired into the dev benches 2026-11-03 (e8a552f; never listened to, not run on a GPU):*
+      - Witness: impacts from Rapier ground contacts and pile landings. Landings come from three-avbd trunk contact events for the ≤32 newest ragdolls, else ballistic prediction (`src/dev/witness/landings.ts`). Listener on the camera; beginEvent/aftermath.
+      - Ring: sub-bass follows the deaths the ring shows. Earth + `ui/controls.ts`: Sound toggle (aria-pressed, persisted in `src/audio/consent.ts`), wind, aftermath on Exit. Still/number modes do **not** mute (Q6 open; `?soundStill=mute` to compare).
+      - `PileSolver` gains contact-event passthrough (`reportContacts`, `onContact`, `pollContacts`); `read()` waits for an in-flight poll so freeze never pins stale poses.
+      - **Your rulings:** the 70 kg *sound* mass (the gray box is 8.15 kg; audio Q11).
+      - **Cost to measure on GPU:** `?landings=contacts` copies ~720 KB of joint records per poll at 500 ragdolls (~10 MB/s while watching). The default `auto` watches only while sound is on, so perf runs are unchanged.
 - [ ] **Journalism surface** (Q3): source cards to standard, methodology page, corrections log, content note, pause/exit/"show as number".
   - *Data layer built 2026-11-03 (d6d56b7; `npm run ui:journalism`, 55 checks, in CI; never run in a browser or screen reader).*
     - `src/data/{counts,inline,textEquivalent,numberMode,corrections,loadCorrections,methodology}.ts`; `BODYCOUNT-corrections.md` (canonical log, empty).
