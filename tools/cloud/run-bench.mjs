@@ -91,6 +91,8 @@ const HELP = `usage: node tools/cloud/run-bench.mjs <bench> [options]
   --patch <spec>       "path/in/repo.ts::find::replace": exact, single-match source patch applied to
                        the served (scratch) copy only, never the repo (repeatable)
   --viewport <WxH>     default 960x540 (deviceScaleFactor is always 1)
+  --shot-viewport <WxH> resize to this before final.png (with a small run --viewport)
+  --shot-wait <s>      wait after that resize, for frames to land (default 8)
   --out <dir>          output directory (default <cache>/runs/<bench>-<stamp>)
   --cache <dir>        dependency cache (default $BODYCOUNT_CLOUD_CACHE or $TMPDIR/bodycount-cloud)
   --typescript <dir>   TypeScript package to transpile with (default: found next to tsc)
@@ -328,6 +330,12 @@ async function main() {
     if (result.booted && bootErrorGlobal && !result.bootError) {
       result.bootError = await evaluate(`window[${JSON.stringify(bootErrorGlobal)}] ?? null`, 120_000).catch(() => null);
       if (result.bootError) log(`[harness] late boot error: ${result.bootError}`);
+    }
+    if (o.shotViewport) {
+      // A small run viewport keeps rendering cheap; enlarge only for the last picture.
+      const [sw, sh] = o.shotViewport.split('x').map(Number);
+      await page.setViewportSize({ width: sw, height: sh }).catch(() => {});
+      await sleep(Number(o.shotWait ?? 8) * 1000);
     }
     await shot('final.png');
     result.gpu = await evaluate('window.__harnessGpu ?? null', 30_000).catch(() => null);

@@ -68,7 +68,7 @@ step on 4 cores, so a full autorun would take hours. Do not edit the bench;
 patch the served copy:
 
 ```sh
-node tools/cloud/run-bench.mjs gate --query auto=1 --viewport 320x180 \
+node tools/cloud/run-bench.mjs gate --query auto=1 --viewport 320x180 --shot-viewport 960x540 \
   --patch "src/dev/gate/main.ts::const GATE_RAGDOLLS = 500;::const GATE_RAGDOLLS = 100;" \
   --patch "src/dev/gate/main.ts::const COMPRESSION_RAGDOLLS = 100;::const COMPRESSION_RAGDOLLS = 20;"
 ```
@@ -95,3 +95,19 @@ height, plateau timing), so report patched runs as such.
   exists`). Compute-only pages work without it, which hides the problem.
 - The gate sets `__gateBootError` after `__gate` exists (once the first step's
   error scope pops), so the harness reads it again 2 s after boot and at the end.
+
+## First results (2026-11-03, SwiftShader, 4 vCPU; CPU ms, not GPU ms)
+
+- Gate boot (500 ragdolls, unpatched): no `__gateBootError`, `__gate.stepChecked(60)`
+  returned `null`, no uncaptured errors, no device loss. Paused `timedSteps`:
+  ~1.2–1.4 s/step at 500 ragdolls, ~0.27 s/step at 100 (both while raining).
+- Gate `?auto=1`, patched to 100 ragdolls + 20-ragdoll compression wave,
+  `--viewport 320x180`: settle PASS (t=22.5), poke PASS, compression FAIL
+  (maxSpeed 1.48 > 1; 66.5% of the settled pile set moving). 722 s wall.
+- Same with `&freeze=1`: settle PASS (t=11.5), poke PASS, compression PASS
+  (all 120 ragdolls frozen; the gate notes frozen bodies do not compress yet).
+  294 s wall. msPerStep at t=10: 258 (off, 0 frozen) vs 94 (on, 98 frozen);
+  compressing: 375–459 (off) vs 80–151 (on); 80 ms is the floor with
+  everything frozen (render + fixed dispatch cost on SwiftShader).
+- Earth bench: boots clean, `__earth` present, `extents.stats` =
+  `{extents: 60, lines: 60, points: 8761, segments: {coarse: 29606, fine: 29606}}`.
