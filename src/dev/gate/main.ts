@@ -245,7 +245,10 @@ async function main(): Promise<void> {
     } catch (err) {
       // Buffers can be GPU-unrealized for the first frames; render once and retry next sample.
       if (++readbackFailures <= 3) console.warn('[GATE] readback skipped:', err);
-      renderer.render(scene, camera);
+      // Inked materials carry an inkId-only MRT; r187 compiles a bare render of
+      // them to an empty output struct, so render through the pipeline.
+      if (ink) ink.render();
+      else renderer.render(scene, camera);
       return null;
     }
   };

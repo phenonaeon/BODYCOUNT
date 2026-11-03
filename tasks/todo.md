@@ -66,22 +66,22 @@
 - [ ] Full-protocol regression run on the vendored build; must match D-014 numbers. Then **delete `tools/vendor/`**.
 
 **M1.1 Island sleep — the settle layer (D-017).** This is the remaining physics risk.
-- [ ] Revive upstream's GPU sleep stage (`git show 6cb1402`) against our vendored copy.
-- [ ] Add persistent islands: union-find over contacts and joints; a cluster sleeps only when every member is below threshold; the whole island wakes on impulse.
-- [ ] **Joint limits (D-019):** cone + twist limits on the AVBD spherical joint, set past anatomical range (+15–30° to start). Heavy damping and zero restitution on body parts.
+- [x] Revive upstream's GPU sleep stage (`git show 6cb1402`) against our vendored copy. *Done (`gpu/sleep.ts`, 470e245).*
+- [x] Add persistent islands: union-find over contacts and joints; a cluster sleeps only when every member is below threshold; the whole island wakes on impulse. *Built as displacement-judged sleep with a bounded ripple wake (470e245), not union-find; the gate below decides whether it is enough.*
+- [ ] **Joint limits (D-019):** cone + twist limits on the AVBD spherical joint, set past anatomical range (+15–30° to start). Heavy damping and zero restitution on body parts. *Built (0113fd5); the energy-pumping fix (608e73a) is NOT gated and NOT visually checked.*
 - [ ] **Gate (re-runs 1.E.8 strict):** a settled 500-ragdoll heap reaches ≥ 90% asleep with max speed < 1 m/s. A new body landing wakes only its island, with no pop. Solver cost drops as the heap sleeps; record the curve. **Fail path:** JoltPhysics.js 1.1.0 prototype (D-017 §4).
 
 **M1.2 Cel + ink pipeline (D-018).**
-- [ ] `MeshToonNodeMaterial` 3-band ramp + palette-texture recolor.
-- [ ] `RenderPipeline` with `mrt()`: color, packed normal, per-body ID.
-- [ ] Custom TSL ink node over ID ∪ depth ∪ normal, with depth-scaled width.
-- [ ] Acceptance: an arm through a torso, and two overlapping same-palette bodies, both draw clean ink lines.
+- [x] `MeshToonNodeMaterial` 3-band ramp + palette-texture recolor.
+- [x] `RenderPipeline` with `mrt()`: color, packed normal, per-body ID.
+- [x] Custom TSL ink node over ID ∪ depth ∪ normal, with depth-scaled width.
+- [x] Acceptance: an arm through a torso, and two overlapping same-palette bodies, both draw clean ink lines.
 
 **M1.3 Earth core (D-013, D-015).**
-- [ ] `tools/earth/` bakes Natural Earth 5.1.2 at 10m/50m/110m into binary line/poly buffers; ink lines via `Line2NodeMaterial` or ribbons.
-- [ ] Toon globe with a land/ocean mask, atmosphere rim shell and hard terminator.
-- [ ] Reversed-Z + camera-relative floating origin.
-- [ ] Orbital↔ground camera. Spike `GlobeControls` from 3d-tiles-renderer 0.5.3 (works on WebGPU) against our own controller. Keep whichever holds precision at both ends. If ours wins, drop the dependency.
+- [x] `tools/earth/` bakes Natural Earth 5.1.2 at 10m/50m/110m into binary line/poly buffers; ink lines via `Line2NodeMaterial` or ribbons.
+- [x] Toon globe with a land/ocean mask, atmosphere rim shell and hard terminator.
+- [x] Reversed-Z + camera-relative floating origin.
+- [ ] Orbital↔ground camera. Spike `GlobeControls` from 3d-tiles-renderer 0.5.3 (works on WebGPU) against our own controller. Keep whichever holds precision at both ends. If ours wins, drop the dependency. *Our own controller is built (M1.3f); the `GlobeControls` spike is still open.*
 - **M1.3 runtime plan (2026-10-19; pile physics parked at user request).** Built on a dev bench, `src/dev/earth/`, like the gate and ink benches, then promoted to `src/scenes/earth/`.
   - [x] **a. Decoders.** `src/data/earth/bcvl.ts`: BCVL v1 polylines and the 1-bit mask. Hard-fail on bad magic, version, non-monotonic offsets or a size mismatch. Verified against `manifest.json` counts and the 28.8% land figure.
     - *Done 2026-10-19.* `npm run earth:verify` checks manifest counts, the cos-weighted land area and 10 land/ocean probes. It caught two bake bugs, now fixed (`planarEdges`): the Antarctic cap was ocean, and Chukotka's rows mis-filled. The mask now matches the vector area to 0.05% of the sphere.
@@ -126,10 +126,10 @@
     - Strict typecheck and lint stay green.
 
 **M1.4 Tombstones + source cards.**
-- [ ] GPS → ECEF placement.
-- [ ] Instanced tombstones with pulse rate encoding magnitude.
-- [ ] DC clustering stub.
-- [ ] Click → a **gray-box source card**: count, range, sources, from the parsed corpus. It is built now so that citation is structural, not bolted on later.
+- [x] GPS → ECEF placement.
+- [x] Instanced tombstones with pulse rate encoding magnitude.
+- [x] DC clustering stub.
+- [x] Click → a **gray-box source card**: count, range, sources, from the parsed corpus. It is built now so that citation is structural, not bolted on later.
 - **M1.4 sub-plan (2026-10-19, after the user approved the globe).** Built on the earth bench.
   - [x] **a. Placement.** `src/scenes/earth/markers.ts`:
     - Primaries go at `event.gps`, accomplices at their own GPS. Instances are written **relative to the eye** in doubles each frame, so the whole set is one draw and exact at any altitude.
@@ -218,7 +218,7 @@
 
 | Trigger | Expected | Action |
 |---|---|---|
-| three **r187** | ~Oct 2026 | Upgrade before terrain-hugging tombstones or decals (reversed-Z `polygonOffset` fix #34606) |
+| ~~three **r187**~~ | **Done 2026-11-02** | Upgraded. #34606 (polygonOffset with reversed depth) is in. Earth bench pixel A/B vs r186 within noise. One break, fixed: a bare `renderer.render()` of inked materials compiles to an empty output struct, so the gate fallback renders through the ink pipeline. |
 | TypeScript **7.1** stable + typescript-eslint TS7 support | TS 7.1: 2026-11-24 | Upgrade TS 6.0.3 → 7.x. Until then, stay put. |
 | dimforge **nexus** JS bindings | Q1 2027 check | Re-evaluate the pile solver (WebGPU, multibodies, maintained) |
 | Rapier soft bodies (canary 2026-09-19, breaks `step()`) | when stable | Evaluate for cloth / soft tissue, Phase 3 |
