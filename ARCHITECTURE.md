@@ -23,7 +23,8 @@ TSL toon node, depth+normal post-process outline, palette texture system, perf H
 ### `physics/`
 Two physics worlds live here:
 - `physics/rapier/` — CPU rigid bodies for tombstones, environment, hero ragdoll in flight, camera collider.
-- `physics/avbd/` — WebGPU pile solver on `three-avbd` (D-021). `solver.ts` (`PileSolver`) is the **only** module that imports `three-avbd`; `ragdoll.ts` builds the 10-segment ragdoll with plastic joints (D-019). WebGPU-only: there is no WebGL2 path; the fallback stays Jolt-on-CPU (D-017 §4).
+- `physics/avbd/` — WebGPU pile solver on `three-avbd` (D-021). `solver.ts` (`PileSolver`) is the **only** module that imports `three-avbd`; `ragdoll.ts` builds the 10-segment ragdoll with plastic joints (D-019) from the pure geometry in `ragdollShape.ts`; `freeze.ts` is the freeze policy and its records. WebGPU-only: there is no WebGL2 path; the fallback stays Jolt-on-CPU (D-017 §4).
+- `physics/pile/` — the active shell over the frozen core (M1.1e), pure and node-tested (`tools/physics/shell.mts`): `heightfield.ts` (max-height raster of frozen records), `relax.ts` (impact and angle-of-repose re-promotion), `columns.ts` (the field as fixed slab boxes for the solver). No GPU, `three` or `three-avbd` imports.
 - Promotion logic between the two worlds lives in `physics/promotion.ts`.
 
 ### `camera/`
