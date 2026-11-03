@@ -1,5 +1,5 @@
 {
   "bench": "index.html",
-  "query": "event=bhopal-1984&auto=1&perf=1&pump=1",
-  "timeout": "3000"
+  "query": "event=bhopal-1984&auto=1&perf=1&pump=1&cap=30",
+  "timeout": "2400"
 }

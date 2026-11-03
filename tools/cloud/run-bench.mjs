@@ -177,12 +177,13 @@ async function main() {
   // `--url <origin>`: use an already-running server (e.g. `vite` in CI, where npm
   // supplies every package, Rapier included) instead of the built-in one.
   let url;
+  let srv = null;
   if (o.url) {
     if (patches.length) throw new Error('--patch needs the built-in server (no --url)');
     url = `${o.url.replace(/\/$/, '')}/${pagePath}${query ? `?${query}` : ''}`;
   } else {
     const { threeDir, avbdDir } = ensureDeps(cache, { log });
-    const srv = createBenchServer({
+    srv = createBenchServer({
       root: ROOT, threeDir, avbdDir, patches, log, typescript: o.typescript,
       outDir: path.join(outDir, 'build'),
     });
@@ -363,12 +364,12 @@ async function main() {
     log(`[harness] ERROR ${err.stack ?? err}`);
     exitCode = 3;
   } finally {
-    const unused = srv.unusedPatches();
+    const unused = srv ? srv.unusedPatches() : [];
     if (unused.length) { result.unusedPatches = unused; log(`[harness] WARNING: patches never applied: ${JSON.stringify(unused)}`); }
     result.wallMs = Date.now() - t0;
     writeResult();
     await browser.close().catch(() => {});
-    await srv.close();
+    if (srv) await srv.close();
     log(`[harness] ${result.outcome}; wrote ${path.join(outDir, 'result.json')} and ${consolePath}`);
     await Promise.all([new Promise((r) => consoleFile.end(r)), new Promise((r) => browserLog.end(r))]);
   }
