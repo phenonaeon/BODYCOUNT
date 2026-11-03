@@ -73,6 +73,10 @@ const BENCHES = {
         pile: s.metrics ? +s.metrics.pileHeight.toFixed(2) : null, verdicts: s.verdicts, freeze: f && { still: f.still, age: f.age } }; })()`,
   },
   earth: { ready: '__earth', bootError: '__earthBootError', report: null, progress: null },
+  ring: { ready: '__ring', bootError: '__ringBootError', report: null, progress: null },
+  // Witness and app import Rapier: run them with --url against `vite` (see .github/workflows/cloud-bench.yml).
+  witness: { ready: '__witness', bootError: '__witnessBootError', report: '__witnessReport', progress: '(() => window.__witness?.state?.() ?? null)()' },
+  'index.html': { ready: '__app', bootError: '__appBootError', report: '__appReport', progress: '(() => window.__app?.state?.() ?? null)()' },
 };
 
 const HELP = `usage: node tools/cloud/run-bench.mjs <bench> [options]
@@ -96,6 +100,8 @@ const HELP = `usage: node tools/cloud/run-bench.mjs <bench> [options]
   --out <dir>          output directory (default <cache>/runs/<bench>-<stamp>)
   --cache <dir>        dependency cache (default $BODYCOUNT_CLOUD_CACHE or $TMPDIR/bodycount-cloud)
   --typescript <dir>   TypeScript package to transpile with (default: found next to tsc)
+  --url <origin>       use a running server (e.g. http://localhost:5173 from vite) instead of the
+                       built-in one; needed for pages that import Rapier (not on GitHub)
   --serve              only serve (prints the URL) until killed; no browser
   --quiet              do not echo page console lines`;
 
@@ -168,14 +174,22 @@ async function main() {
   const stampLine = (s) => `[+${((Date.now() - t0) / 1000).toFixed(1)}s] ${s}`;
   const log = (s) => { const line = stampLine(s); consoleFile.write(line + '\n'); console.log(line); };
 
-  const { threeDir, avbdDir } = ensureDeps(cache, { log });
-  const srv = createBenchServer({
-    root: ROOT, threeDir, avbdDir, patches, log, typescript: o.typescript,
-    outDir: path.join(outDir, 'build'),
-  });
-  const port = await srv.listen(Number(o.port ?? 0));
-  // 127.0.0.1 is a secure context, which WebGPU requires (about:blank has no navigator.gpu).
-  const url = `http://127.0.0.1:${port}/${pagePath}${query ? `?${query}` : ''}`;
+  // `--url <origin>`: use an already-running server (e.g. `vite` in CI, where npm
+  // supplies every package, Rapier included) instead of the built-in one.
+  let url;
+  if (o.url) {
+    if (patches.length) throw new Error('--patch needs the built-in server (no --url)');
+    url = `${o.url.replace(/\/$/, '')}/${pagePath}${query ? `?${query}` : ''}`;
+  } else {
+    const { threeDir, avbdDir } = ensureDeps(cache, { log });
+    const srv = createBenchServer({
+      root: ROOT, threeDir, avbdDir, patches, log, typescript: o.typescript,
+      outDir: path.join(outDir, 'build'),
+    });
+    const port = await srv.listen(Number(o.port ?? 0));
+    // 127.0.0.1 is a secure context, which WebGPU requires (about:blank has no navigator.gpu).
+    url = `http://127.0.0.1:${port}/${pagePath}${query ? `?${query}` : ''}`;
+  }
   for (const p of patches) log(`[harness] PATCH (scratch copy only) ${p.file}: ${JSON.stringify(p.find)} -> ${JSON.stringify(p.replace)}`);
   if (o.serve) {
     log(`[harness] serving ${url} (Ctrl-C to stop)`);
