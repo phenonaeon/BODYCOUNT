@@ -258,8 +258,8 @@
     - *Earth bench wired 2026-11-03 (3a92930, unverified in a browser or screen reader):*
       - Content note, Pause / Show as number / Exit to orbit, a site index (same `select` as a click; tracks visited), and a number view (selected + cumulative over visited) in still and number modes; `?motion=`.
       - Reduced motion stops pulse and quiver through the pure `markerMotion.ts`. **Provisional:** uncounted stones hold a static 0.1 rad roll (`STILL_UNCOUNTED_TILT`) pending your ruling.
-      - Keyboard globe camera (`orbitKeys.ts`): arrows pan 10% of the view (cap 10°), +/- zoom 1.25×, only when the globe or nothing is focused.
-      - Open: SC 2.1.4 for +/- and 1-5 when nothing is focused; tilt/heading keys; whether a site-index pick should fly the camera.
+      - Keyboard globe camera (`orbitKeys.ts`): arrows pan 10% of the view (cap 10°), +/- zoom 1.25×, Shift+arrows tilt and turn, Home faces north; only while the globe is focused (SC 2.1.4).
+    - *Earth bench browser audit 2026-11-03 (`tasks/earth-a11y-audit-2026-11-03.md`; no screen reader available):* 1.4.11, 1.4.10, 1.4.4, 2.4.11 and 2.1.4 failed and are fixed; the rest passed. A site-index pick now flies the camera to the site (a cut under reduced motion or Pause).
     - **Needs your words (13 items) and 2 rulings:** see `tasks/journalism-a11y-2026-11-03.md`. The rulings are how still mode marks an unknown count (the quiver is motion), and whether to offer full motion under OS reduced-motion.
 - [ ] **Accessibility to WCAG 2.2 AA:**
   - reduced-motion mode (static settled pile or ring + the count)

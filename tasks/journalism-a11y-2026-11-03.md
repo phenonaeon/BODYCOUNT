@@ -62,7 +62,9 @@ The parts of the M2 **Journalism surface** (Q3) and **Accessibility to WCAG 2.2 
   - Arrows pan 10 % of the visible ground span per press, capped at 10°, following the heading.
   - `+`/`=` and `-`/`_` zoom by 1.25× per press, within the controller's altitude range.
   - `GeodeticOrbitController.key(key)` applies one press.
-  - The canvas is a tab stop (`role="application"`, labelled). Keys fire only when the globe or nothing has focus (`globeOwnsKey`), and never with Ctrl, Meta or Alt held. The 1-5 view keys use the same guard.
+  - The canvas is a tab stop (`role="application"`, labelled). Keys fire only while the globe has focus (`globeOwnsKey`, SC 2.1.4), and never with Ctrl, Meta or Alt held. The 1-5 view keys use the same guard.
+  - Shift+arrows tilt 5° and turn 15°; Home faces north straight down. A site-index pick takes the camera to the site (`src/camera/orbitFlight.ts`): a flight, or a cut in still/number mode or while paused.
+  - **Browser-audited 2026-11-03:** `tasks/earth-a11y-audit-2026-11-03.md`.
 - **Debug hooks on `window.__earth`:** `presentation()`, `setPresentation()`, `setPaused()`, `visited()`, `siteIndexOpen()`, `setSiteIndexOpen()`, `key()`.
 
 ## WCAG 2.2 AA criteria addressed
@@ -86,9 +88,9 @@ The parts of the M2 **Journalism surface** (Q3) and **Accessibility to WCAG 2.2 
 
 ## Remains
 - Wiring into the witness and ring scenes (above). The earth bench is wired (section above).
-- **Unverified:** browser behaviour of the DOM modules, screen-reader passes (NVDA, JAWS, VoiceOver), and ESLint.
-- **2.4.11** Focus Not Obscured: scenes must keep the control bar and card uncovered. Check this once wired.
-- **Globe keyboard camera:** built (section above). Tilt and heading have no keys yet. +, - and 1-5 are character keys that fire when nothing has focus, which is open for the SC 2.1.4 audit.
+- **Unverified:** screen-reader passes (NVDA, JAWS, VoiceOver). The earth bench's browser behaviour is audited (`tasks/earth-a11y-audit-2026-11-03.md`); the witness and ring scenes are not.
+- **2.4.11** Focus Not Obscured: passes on the earth bench at 1280, 320 and 200%; other scenes must check theirs. The audit lists four shared pitfalls (content-note placement, canvas zoom lock, escaping sr-only twins, focus rings over a canvas).
+- **Globe keyboard camera:** done on the earth bench (SC 2.1.4 focus-scoped; tilt, heading, Home; site-index fly-to).
 - **Mobile quality presets** are not started.
 - **Source-card fields from the design spec are not in the corpus:** access date, causal chain, permalink. Source handles are slugs until `BODYCOUNT-sources.md` (Phase 2).
 - **Q1 individual-life opener:** there is no schema field for it yet.

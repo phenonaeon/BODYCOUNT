@@ -5,12 +5,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BODYCOUNT earth bench</title>
     <style>
+      /* Layout and accessibility: tasks/earth-a11y-audit-2026-11-03.md. */
       body { margin: 0; overflow: hidden; background: #07080c; font-family: ui-monospace, monospace; }
-      canvas { display: block; touch-action: none; }
-      #earth-hud {
-        position: fixed; top: 8px; left: 8px; z-index: 10; padding: 6px 10px; white-space: pre;
-        background: rgba(10, 10, 14, 0.8); color: #e8e3d6; font-size: 12px; border-radius: 3px;
+      /* Fixed, so the canvas never widens the page. In flow, a canvas sized from a stale
+         innerWidth made a phone zoom out to fit it, which kept innerWidth stale (SC 1.4.10). */
+      canvas { position: fixed; top: 0; left: 0; display: block; touch-action: none; }
+      /* Globe focus (keyboard pan/zoom): a two-tone frame on the page edge, red outside and
+         near-black inside, so it holds 3:1 against whatever the globe draws there (a red
+         outline alone measured 1.19:1 over desert). SC 2.4.7, 1.4.11. */
+      canvas:focus-visible { outline: none; }
+      .earth-globe-focus {
+        display: none; position: fixed; inset: 0; z-index: 5; pointer-events: none;
+        border: 3px solid #e0473c; box-shadow: inset 0 0 0 3px #0b0b0e;
       }
+      canvas:focus-visible + .earth-globe-focus { display: block; }
+      /* Top-left column: dev HUD, key help, site index. It ends above the content note and
+         controls (--earth-bottom, measured in main.ts), so the list never runs under them.
+         When too short for the list (200% zoom), the column scrolls; its padding keeps
+         focus rings inside the scroll box, which would otherwise clip them. */
+      #earth-top {
+        position: fixed; top: 0; left: 0; bottom: calc(var(--earth-bottom, 160px) - 8px); z-index: 18;
+        width: calc(min(560px, max(320px, calc(100vw - 396px)), calc(100vw - 16px)) + 16px);
+        padding: 8px; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain;
+        display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none;
+        color: #e8e3d6; font: 12px/1.4 ui-monospace, monospace;
+      }
+      #earth-top > * { pointer-events: auto; max-width: 100%; box-sizing: border-box; }
+      #earth-hud, #earth-help { flex: none; margin: 0; padding: 6px 10px; background: rgba(10, 10, 14, 0.92); border-radius: 3px; }
+      #earth-hud { white-space: pre-wrap; }
+      #earth-help span { display: block; }
       .source-card {
         position: fixed; top: 12px; right: 12px; z-index: 20; width: min(360px, calc(100vw - 32px));
         max-height: calc(100vh - 24px); overflow: auto; padding: 14px 16px; box-sizing: border-box;
@@ -23,18 +46,15 @@
       .source-card-count { font-size: 15px; font-weight: bold; }
       .source-card-meta, .source-card-sources { color: #444; }
       .source-card-close { position: absolute; top: 10px; right: 10px; font: inherit; background: none; border: 1px solid #0b0b0e; cursor: pointer; }
-      /* Globe focus (keyboard pan/zoom). Inset so the ring stays on screen. */
-      canvas:focus-visible { outline: 3px solid #e0473c; outline-offset: -3px; }
-      /* Site index: under the HUD, clear of the content note and controls (bottom-left). */
-      .bc-site-index {
-        position: fixed; top: 84px; left: 8px; z-index: 18; width: min(320px, calc(100vw - 24px));
-        color: #e8e3d6; font: 12px/1.4 ui-monospace, monospace;
-      }
+      .bc-site-index { flex: 0 1 auto; min-height: 0; width: min(320px, 100%); display: flex; flex-direction: column; align-items: flex-start; }
       .bc-site-index > button {
         font: inherit; color: inherit; background: rgba(10, 10, 14, 0.85); border: 1px solid #e8e3d6; padding: 4px 10px; cursor: pointer;
       }
+      /* This ring sits on the globe itself: a dark halo under and around it keeps 3:1 over land. */
+      .bc-site-index > button:focus-visible { box-shadow: 0 0 0 7px #0b0b0e; }
       .bc-site-index > ul {
-        list-style: none; margin: 4px 0 0; padding: 4px 8px 8px; max-height: max(120px, calc(100vh - 340px)); overflow: auto;
+        /* relative: the containing block of the sr-only twins, so they scroll and clip with the list. */
+        position: relative; align-self: stretch; min-height: min(160px, 40vh); overflow: auto; list-style: none; margin: 4px 0 0; padding: 4px 8px 8px;
         background: rgba(10, 10, 14, 0.92); border: 1px solid #3a3a42;
       }
       .bc-site-index h3 { margin: 8px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #b9b2a4; }
@@ -55,6 +75,23 @@
       .bc-number ul { margin: 0; padding-left: 18px; }
       .bc-number-headline { font-size: 15px; font-weight: bold; }
       body.earth-number-open .source-card { max-height: calc(60vh - 36px); }
+      /* Content note above the control bar in one bottom-left stack, so the note sits clear
+         of the bar however the bar wraps (the shared default pins the note 60px up). */
+      .bc-journalism {
+        position: fixed; left: 12px; bottom: 12px; z-index: 30; max-width: calc(100vw - 24px);
+        display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none;
+      }
+      .bc-journalism > * { pointer-events: auto; }
+      .bc-journalism > .bc-content-note, .bc-journalism > .bc-controls { position: static; }
+      .bc-journalism > .bc-controls { flex-wrap: wrap; max-width: 100%; box-sizing: border-box; }
+      /* The region holding focus is drawn on top, so overlapping panels never hide it (SC 2.4.11). */
+      #earth-top:focus-within, .source-card:focus-within, .bc-number:focus-within { z-index: 40; }
+      /* Narrow (the card or readout would reach the bottom-left stack): both stay above it. */
+      @media (max-width: 819px) {
+        .source-card { max-height: calc(100vh - 20px - var(--earth-bottom, 160px)); }
+        .bc-number { bottom: var(--earth-bottom, 160px); max-height: 30vh; }
+        body.earth-number-open .source-card { max-height: calc(70vh - 28px - var(--earth-bottom, 160px)); }
+      }
       .cluster-labels span {
         position: fixed; z-index: 15; padding: 1px 5px; pointer-events: none;
         background: #0b0b0e; color: #e9e2d0; font: bold 11px ui-monospace, monospace;
@@ -62,7 +99,14 @@
     </style>
   </head>
   <body>
-    <div id="earth-hud">earth bench — loading</div>
+    <div id="earth-top">
+      <div id="earth-hud" aria-hidden="true">earth bench — loading</div>
+      <p id="earth-help">
+        <span>Drag pans · wheel zooms · Shift-drag tilts and turns · click a stone for its sources.</span>
+        <span>With the globe focused (Tab to it): arrows pan · Shift+arrows tilt and turn · + and − zoom · Home faces north · 1–5 ink views.</span>
+        <span>The Sites list opens any site's sources and takes the globe there.</span>
+      </p>
+    </div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

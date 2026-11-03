@@ -3,15 +3,15 @@
 // either end. It writes the floating origin's eye and the camera's rotation.
 // Drag pans the ground point (rate scales with altitude), wheel zooms
 // exponentially, and right-drag or shift-drag tilts toward the horizon.
-// Keyboard (M2 accessibility): `key()` applies arrow pans and +/- zoom through
-// the pure rules in orbitKeys.ts; the page decides when the globe owns a key
-// (`globeOwnsKey`). The `GlobeControls` spike (todo M1.3) is measured against
+// Keyboard (M2 accessibility): `key()` applies arrow pans, Shift+arrow tilt
+// and turn, +/- zoom and Home through the pure rules in orbitKeys.ts; the page
+// decides when the globe owns a key (`globeOwnsKey`: only while it has focus). The `GlobeControls` spike (todo M1.3) is measured against
 // this.
 
 import { Matrix4, Vector3, type PerspectiveCamera } from 'three';
 import { enuBasis, geodeticToWorld, WGS84_A } from './geodesy.ts';
 import type { FloatingOrigin } from './floatingOrigin.ts';
-import { applyOrbitKey, ORBIT_MAX_ALT, ORBIT_MIN_ALT, orbitKeyAction } from './orbitKeys.ts';
+import { applyOrbitKey, ORBIT_MAX_ALT, ORBIT_MAX_TILT, ORBIT_MIN_ALT, orbitKeyAction } from './orbitKeys.ts';
 
 export interface OrbitState {
   lon: number;
@@ -26,7 +26,7 @@ export interface OrbitState {
 
 const MIN_ALT = ORBIT_MIN_ALT;
 const MAX_ALT = ORBIT_MAX_ALT;
-const MAX_TILT = Math.PI / 2 - 0.02;
+const MAX_TILT = ORBIT_MAX_TILT;
 
 export class GeodeticOrbitController {
   readonly state: OrbitState;
@@ -80,11 +80,12 @@ export class GeodeticOrbitController {
   }
 
   /**
-   * Applies one key press (KeyboardEvent.key): arrows pan, + and - zoom.
+   * Applies one key press (KeyboardEvent.key and shiftKey): arrows pan,
+   * Shift+arrows tilt and turn, + and - zoom, Home faces north straight down.
    * Returns true when the key was used, so the caller can preventDefault.
    */
-  key(key: string): boolean {
-    const action = orbitKeyAction(key);
+  key(key: string, shift = false): boolean {
+    const action = orbitKeyAction(key, shift);
     if (!action) return false;
     Object.assign(this.state, applyOrbitKey(this.state, action, this.camera.fov));
     return true;

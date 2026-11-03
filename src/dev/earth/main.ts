@@ -5,9 +5,11 @@
 //   ?lon=&lat=&alt=(m)&tilt=(rad)  initial view (default: over Bhopal)
 //   ?view=final|edges|normal|depth|id  ink debug views (keys 1-5)
 // Drag pans, wheel zooms, right/shift-drag tilts, click a marker for its card.
-// Keyboard (M2): with the globe (canvas) or nothing focused, arrows pan and
-// +/- zoom; the Sites index opens any card. Journalism controls (content note,
-// Pause, Show as number, Exit) and reduced motion are wired in (src/ui).
+// Keyboard (M2): with the globe (canvas) focused, arrows pan, Shift+arrows
+// tilt and turn, +/- zoom, Home faces north; the Sites index opens any card and
+// takes the camera to the site (a flight, or a cut under reduced motion).
+// Journalism controls (content note, Pause, Show as number, Exit) and reduced
+// motion are wired in (src/ui). Audit: tasks/earth-a11y-audit-2026-11-03.md.
 //   ?motion=auto|animated|still|number  initial presentation choice
 // window.__earth exposes the controller state and a goto() for scripted checks.
 
@@ -15,6 +17,7 @@ import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { FloatingOrigin } from '../../camera/floatingOrigin.ts';
 import { geodeticToWorld } from '../../camera/geodesy.ts';
+import { flightPose, planFlight, siteView, type OrbitFlight } from '../../camera/orbitFlight.ts';
 import { GeodeticOrbitController, type OrbitState } from '../../camera/orbitController.ts';
 import { globeOwnsKey } from '../../camera/orbitKeys.ts';
 import { loadEarthData } from '../../data/earth/load.ts';
@@ -29,6 +32,7 @@ import { tickMarkerClock, type MarkerClock } from '../../scenes/earth/markerMoti
 import { accompliceArcs, approachedEvent } from '../../scenes/earth/placement.ts';
 import { createExtentLayer, type ExtentLayer } from '../../scenes/earth/extentLayer.ts';
 import { buildExtents, type Extent } from '../../scenes/earth/extents.ts';
+import { inlinePlainText } from '../../data/inline.ts';
 import { loadCorpus } from '../../data/load.ts';
 import { cumulativeNumber, eventNumber } from '../../data/numberMode.ts';
 import { mountJournalismControls } from '../../ui/controls.ts';
@@ -86,8 +90,10 @@ declare global {
       /** Whether the site index list is expanded. */
       siteIndexOpen: () => boolean;
       setSiteIndexOpen: (open: boolean) => void;
-      /** Applies a globe key (arrows, +/-) as if pressed with the globe focused; true if used. */
-      key: (key: string) => boolean;
+      /** Applies a globe key (arrows, +/-, Home; shift for tilt/turn) as if pressed with the globe focused; true if used. */
+      key: (key: string, shift?: boolean) => boolean;
+      /** Whether a site-index camera flight is under way. */
+      flying: () => boolean;
     };
     __earthBootError?: string;
   }
@@ -97,10 +103,13 @@ declare global {
 const NO_CULL = { x: 0, y: 0, z: 0 };
 /** Exit returns to this altitude (m), straight down, over the current ground point. */
 const EXIT_ALTITUDE = 20_000_000;
+/** Quiet time after the last globe key before the view is announced (ms). */
+const VIEW_ANNOUNCE_DELAY = 500;
 const SUN_DIRECTION = new THREE.Vector3(0.35, 0.45, 0.82).normalize();
 
 async function main(): Promise<void> {
   const hud = document.getElementById('earth-hud')!;
+  const top = document.getElementById('earth-top')!;
   const params = new URLSearchParams(location.search);
   const num = (k: string, d: number): number => {
     const v = Number.parseFloat(params.get(k) ?? '');
@@ -207,8 +216,12 @@ async function main(): Promise<void> {
     }
     refreshNumber();
   };
-  // Keyboard and screen-reader route to every card: the same select as a click.
-  const siteIndex = createSiteIndex(document.body, events, select);
+  // Keyboard and screen-reader route to every card: the same select as a click,
+  // then the camera goes to the site (goToSite), which a click never needs.
+  const siteIndex = createSiteIndex(top, events, (i) => {
+    select(i);
+    goToSite(i);
+  });
 
   // Cluster counts: primaries that overlap on screen get one shared count label.
   const labels = document.createElement('div');
@@ -228,32 +241,98 @@ async function main(): Promise<void> {
   // OS prefers-reduced-motion unless the viewer chooses (motion.ts). On the
   // globe, Pause holds the marker clock; still and number stop pulse and quiver.
   const markerClock: MarkerClock = { time: 0, last: null };
+  // A site-index pick takes the camera to the site. A flight only while camera
+  // flights are allowed and nothing is paused; otherwise a cut. Pausing or
+  // reducing motion mid-flight lands at once; any pointer or key input on the
+  // globe cancels it where it is.
+  let flight: { plan: OrbitFlight; start: number } | null = null;
+  const land = (): void => {
+    if (flight) Object.assign(controller.state, flight.plan.to);
+    flight = null;
+  };
+  const goToSite = (event: number): void => {
+    const stone = markers.markers.find((m) => m.kind === 'primary' && m.event === event)!;
+    const target = siteView(controller.state, stone);
+    flight = { plan: planFlight({ ...controller.state }, target), start: performance.now() / 1000 };
+    if (!budget.cameraFlights || controls.state.paused) land();
+  };
   const controls = mountJournalismControls(document.body, {
-    onPauseChange: () => undefined, // the marker clock reads controls.state.paused
+    onPauseChange: (paused) => {
+      // The marker clock reads controls.state.paused.
+      if (paused) land();
+    },
     onExit: () => {
+      flight = null;
       select(null);
       siteIndex.setExpanded(false);
-      // A cut, not a flight: there are no camera flights in any mode here.
+      // A cut in every mode: exit is immediate.
       Object.assign(controller.state, { altitude: EXIT_ALTITUDE, tilt: 0 });
     },
     onPresentationChange: (mode) => {
       budget = motionBudget(mode);
+      if (!budget.cameraFlights) land();
       refreshNumber();
     },
     initialChoice: parsePresentationChoice(params.get('motion')),
     exitLabel: 'Exit to orbit',
   });
 
+  // The top-left column (HUD, help, site index) ends above the content note and
+  // controls whatever their height, which changes with wrapping and dismissal.
+  const reserveBottom = (): void => {
+    const free = document.documentElement.clientHeight - controls.element.getBoundingClientRect().top;
+    document.documentElement.style.setProperty('--earth-bottom', `${Math.ceil(free + 8).toString()}px`);
+  };
+  new ResizeObserver(reserveBottom).observe(controls.element);
+  window.addEventListener('resize', reserveBottom);
+  reserveBottom();
+
   // The globe is a tab stop (SC 2.1.1); clicking it focuses it too. Its keys
-  // fire only with the globe or nothing focused (globeOwnsKey); buttons, the
-  // card and the site index keep their own keys. +, - and 1-5 are character
-  // keys (SC 2.1.4): whether "nothing focused" counts as active-on-focus is an
-  // audit question; narrowing to the canvas alone is one argument away.
+  // fire only while it has focus (globeOwnsKey): +, - and 1-5 are character
+  // keys, and SC 2.1.4 allows them only when active on focus. Buttons, the card
+  // and the site index keep their own keys. Its focus ring is a two-tone frame
+  // drawn over the page edge (index.html), since an outline on the canvas
+  // alone sinks into the land it draws.
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'application');
   canvas.setAttribute('aria-roledescription', 'globe');
-  canvas.setAttribute('aria-label', "Globe. Arrow keys pan, plus and minus zoom. The Sites list opens each site's sources.");
+  canvas.setAttribute(
+    'aria-label',
+    "Globe. Arrow keys pan, Shift with the arrows tilts and turns, plus and minus zoom, Home faces north. The Sites list opens each site's sources.",
+  );
+  const focusFrame = document.createElement('div');
+  focusFrame.className = 'earth-globe-focus';
+  canvas.after(focusFrame);
+  canvas.addEventListener('pointerdown', () => {
+    flight = null;
+  });
+  canvas.addEventListener('wheel', () => {
+    flight = null;
+  });
+
+  // The globe is silent to a screen reader, so keyboard moves are announced
+  // once the keys stop: where the view is, and the site lit by approach (D-011).
+  const viewStatus = document.createElement('div');
+  viewStatus.className = 'bc-sr-only';
+  viewStatus.setAttribute('role', 'status');
+  document.body.appendChild(viewStatus);
+  let viewTimer = 0;
+  const describeView = (): string => {
+    const s = controller.state;
+    const deg = (r: number): number => Math.round((r * 180) / Math.PI);
+    const lat = `${Math.abs(s.lat).toFixed(1)}° ${s.lat >= 0 ? 'north' : 'south'}`;
+    const lon = `${Math.abs(s.lon).toFixed(1)}° ${s.lon >= 0 ? 'east' : 'west'}`;
+    const alt = s.altitude >= 10_000 ? `${Math.round(s.altitude / 1000).toLocaleString('en')} kilometres` : `${Math.round(s.altitude).toLocaleString('en')} metres`;
+    const lit = approached === null ? '' : ` Lit: ${inlinePlainText(events[approached]!.name)} and its accomplices.`;
+    return `Over ${lat}, ${lon}, ${alt} up. Heading ${(((deg(s.heading) % 360) + 360) % 360).toString()}°, tilt ${deg(s.tilt).toString()}°.${lit}`;
+  };
+  const announceView = (): void => {
+    window.clearTimeout(viewTimer);
+    viewTimer = window.setTimeout(() => {
+      viewStatus.textContent = describeView();
+    }, VIEW_ANNOUNCE_DELAY);
+  };
 
   // Hero ink at planetary distances: full-strength lines at any range.
   const ink = createInkPipeline(renderer, scene, camera, {
@@ -266,9 +345,11 @@ async function main(): Promise<void> {
   if (initialView) ink.setView(initialView);
   const VIEWS: InkView[] = ['final', 'edges', 'normal', 'depth', 'id'];
   window.addEventListener('keydown', (e) => {
-    if (!globeOwnsKey(e, canvas, [document.body, document.documentElement])) return;
-    if (controller.key(e.key)) {
+    if (!globeOwnsKey(e, canvas)) return;
+    if (controller.key(e.key, e.shiftKey)) {
+      flight = null;
       e.preventDefault();
+      announceView();
       return;
     }
     const i = Number.parseInt(e.key, 10) - 1;
@@ -280,6 +361,11 @@ async function main(): Promise<void> {
   const lastStats = { drawCalls: 0, triangles: 0 };
   const draw = (): void => {
     syncViewport(renderer, camera);
+    if (flight) {
+      const { pose, done } = flightPose(flight.plan, performance.now() / 1000 - flight.start);
+      Object.assign(controller.state, pose);
+      if (done) flight = null;
+    }
     controller.update();
     atmosphere.update(origin.eye, SUN_DIRECTION);
     // An eye at the planet's centre disables horizon culling (A/B checks).
@@ -377,7 +463,11 @@ async function main(): Promise<void> {
     overlay,
     globe,
     lights: { sun, ambient },
-    select: (id) => select(id === null ? null : events.findIndex((e) => e.id === id)),
+    select: (id) => {
+      const i = id === null ? -1 : events.findIndex((e) => e.id === id);
+      if (id !== null && i < 0) throw new Error(`no event with id ${id}`);
+      select(i < 0 ? null : i);
+    },
     approached: () => (approached === null ? null : events[approached]!.id),
     clickAt: (x, y) => {
       const event = pick(x, y);
@@ -401,7 +491,8 @@ async function main(): Promise<void> {
     visited: () => [...visited],
     siteIndexOpen: () => siteIndex.expanded,
     setSiteIndexOpen: (open) => siteIndex.setExpanded(open),
-    key: (key) => controller.key(key),
+    key: (key, shift = false) => controller.key(key, shift),
+    flying: () => flight !== null,
   };
   const device = (renderer.backend as unknown as { device: GPUDevice }).device;
 
@@ -420,10 +511,9 @@ async function main(): Promise<void> {
     const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
     const p95 = [...frameTimes].sort((a, b) => a - b)[Math.floor(frameTimes.length * 0.95)] ?? 0;
     const motion = `${controls.state.mode}${controls.state.paused ? ', paused' : ''}`;
-    hud.textContent = `earth bench  lon ${s.lon.toFixed(3)}  lat ${s.lat.toFixed(3)}  alt ${fmtAlt(s.altitude)}  tilt ${s.tilt.toFixed(2)}\n` +
-      `${avg.toFixed(1)} ms avg  ${p95.toFixed(1)} ms p95  draws ${lastStats.drawCalls.toString()}  tris ${(lastStats.triangles / 1000).toFixed(0)}k  motion ${motion}\n` +
-      'drag pan · wheel zoom · shift-drag tilt · click a stone · 1-5 views\n' +
-      'keys (globe or nothing focused): arrows pan · +/- zoom · Sites list opens any card';
+    // Telemetry only (aria-hidden); the help for people is #earth-help.
+    hud.textContent = `earth bench  lon ${s.lon.toFixed(3)}  lat ${s.lat.toFixed(3)}  alt ${fmtAlt(s.altitude)}  tilt ${s.tilt.toFixed(2)}  heading ${s.heading.toFixed(2)}\n` +
+      `${avg.toFixed(1)} ms avg  ${p95.toFixed(1)} ms p95  draws ${lastStats.drawCalls.toString()}  tris ${(lastStats.triangles / 1000).toFixed(0)}k  motion ${motion}`;
     window.__earth!.frames++;
   };
   frame();
@@ -433,6 +523,9 @@ main().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
   window.__earthBootError = message;
   const hud = document.getElementById('earth-hud');
-  if (hud) hud.textContent = `earth bench failed: ${message}`;
+  if (hud) {
+    hud.removeAttribute('aria-hidden');
+    hud.textContent = `earth bench failed: ${message}`;
+  }
   console.error(err);
 });
