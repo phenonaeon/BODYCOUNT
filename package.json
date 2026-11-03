@@ -19,6 +19,7 @@
     "earth:markers": "node tools/earth/markers.mts",
     "earth:extents": "node tools/earth/extents.mts",
     "physics:freeze": "node tools/physics/freeze.mts",
+    "physics:shell": "node tools/physics/shell.mts",
     "witness:test": "node tools/witness/witness.mts",
     "ui:journalism": "node tools/ui/journalism.mts",
     "ring:test": "node tools/ring/ring.mts"

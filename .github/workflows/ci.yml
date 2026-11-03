@@ -34,7 +34,9 @@ jobs:
           npm run earth:extents
 
       - name: Freeze-tier policy check
-        run: npm run physics:freeze
+        run: |
+          npm run physics:freeze
+          npm run physics:shell
 
       - name: Witness logic check
         run: npm run witness:test
