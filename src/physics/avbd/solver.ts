@@ -147,7 +147,20 @@ export class PileSolver {
     body.set(state);
   }
 
-  /** GPU→CPU readback of every body; slow, for instrumentation only. */
+  /**
+   * Freeze tier (M1.1d): pins bodies where they are, with zero velocity. Fixed
+   * bodies leave three-avbd's graph colouring, so they cost nothing in the
+   * iterative solve, but they stay colliders for what lands on them. Broadphase
+   * still sees them (M1.1e's heightfield takes them out of the solver entirely).
+   * 0.3.0 pins at the *last-read* pose: call this straight after `read()`, before
+   * any step, or a body jumps back by what it moved since. Never use 0.4's
+   * `setEnabled(false)` for this; it keeps dispatch at the slot high-water mark.
+   */
+  freeze(bodies: readonly Body[]): void {
+    for (const b of bodies) b.setFixed(true);
+  }
+
+  /** GPU→CPU readback of every non-fixed body; slow, for instrumentation only. */
   async read(): Promise<BodyReadback[]> {
     await this.world.read();
     return this.world.bodies.filter((b) => !b.fixed).map((body) => ({

@@ -32,5 +32,8 @@ jobs:
           npm run earth:precision
           npm run earth:markers
 
+      - name: Freeze-tier policy check
+        run: npm run physics:freeze
+
       - name: Production build
         run: npm run build

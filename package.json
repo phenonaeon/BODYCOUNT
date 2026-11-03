@@ -16,7 +16,8 @@
     "earth:build": "node tools/earth/build-vectors.mjs",
     "earth:verify": "node tools/earth/verify.mts",
     "earth:precision": "node tools/earth/precision.mts",
-    "earth:markers": "node tools/earth/markers.mts"
+    "earth:markers": "node tools/earth/markers.mts",
+    "physics:freeze": "node tools/physics/freeze.mts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.20.0",

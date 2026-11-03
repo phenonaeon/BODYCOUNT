@@ -7,6 +7,11 @@
 // console and to window.__gateReport.
 // Solver: three-avbd behind PileSolver (D-021). `?joints=ball` swaps the D-019
 // plastic joints for free ones; `?yield=` sets their yield force.
+// `?freeze=1` turns on the freeze tier (M1.1d): calm or old ragdolls are pinned
+// as fixed colliders and leave the iterative solve. `?freezeSpeed=`, `freezeSpin=`,
+// `freezeHold=`, `freezeAge=` override FREEZE_DEFAULTS (`freezeAge=Infinity`: no cap).
+// Every autorun snapshot carries GPU ms/step and the frozen count, so the log is
+// the cost-vs-frozen curve.
 
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial, WebGPURenderer, type Node, type NodeMaterial } from 'three/webgpu';
@@ -17,6 +22,7 @@ import { syncViewport } from '../../render/viewport';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PILE_DEFAULTS, PileSolver, type Body, type BodyReadback, type Joint } from '../../physics/avbd/solver';
 import { BODIES_PER_RAGDOLL, RAGDOLL_PARTS, addRagdoll } from '../../physics/avbd/ragdoll';
+import { FreezeTracker, freezeRecord, recordPosition, type FreezeRule, type FrozenRecord } from '../../physics/avbd/freeze';
 
 // Muted gray-box flesh/cloth tones for the inked look; colour carries no meaning yet.
 const INK_PALETTE = [0xc9765b, 0xb5654d, 0xd08c6a, 0x9d5a47, 0xc27f66, 0xa86b55];
@@ -58,6 +64,9 @@ interface Metrics {
   bottomMeanY: number | null;
   /** Share of the first wave's bodies still moving; null before the compression wave. */
   firstWaveMoving: number | null;
+  /** Freeze tier: frozen bodies count in every figure above at speed 0. */
+  frozenRagdolls: number;
+  activeBodies: number;
 }
 
 interface Verdicts {
@@ -71,6 +80,8 @@ interface GateReport {
   timedOut: boolean;
   simTime: number;
   verdicts: Verdicts;
+  /** null: freeze tier off. */
+  freeze: Readonly<FreezeRule> | null;
   log: Snapshot[];
 }
 
@@ -78,6 +89,9 @@ interface Snapshot {
   t: number;
   phase: GatePhase;
   metrics: Metrics | null;
+  /** GPU-complete ms per step over the last autorun batch; null outside the autorun. */
+  msPerStep: number | null;
+  frozenRagdolls: number;
 }
 
 interface GateDriver {
@@ -94,6 +108,8 @@ interface GateDriver {
   drop: () => void;
   pause: (p?: boolean) => void;
   state: () => Snapshot & { verdicts: Verdicts; ragdolls: number };
+  /** Freeze tier counts; null when `?freeze=1` is off. */
+  freezeStats: () => { rule: Readonly<FreezeRule>; frozenRagdolls: number; still: number; age: number; activeRagdolls: number } | null;
   tune: PileSolver['tune'];
 }
 
@@ -160,19 +176,28 @@ async function main(): Promise<void> {
   const solver = await PileSolver.create(renderer, { maxBodies: MAX_BODIES });
   const device = solver.device;
   console.info(`[GATE] three-avbd, joints ${jointMode}${jointMode === 'plastic' ? ` (yield ${yieldForce})` : ''}, dt ${solver.deltaTime.toFixed(4)}`);
+  const freezeRule: Partial<FreezeRule> = {};
+  for (const [param, key] of [['freezeSpeed', 'speed'], ['freezeSpin', 'spin'], ['freezeHold', 'hold'], ['freezeAge', 'ageCap']] as const) {
+    const v = Number.parseFloat(params.get(param) ?? '');
+    if (!Number.isNaN(v)) freezeRule[key] = v;
+  }
+  const freezer = params.get('freeze') === '1' ? new FreezeTracker<number>(freezeRule) : null;
+  if (freezer) console.info(`[GATE] freeze tier on ${JSON.stringify(freezer.rule)}`);
   // Static ground slab; its top face sits at y = 0 under the visual plane.
-  solver.addBox({ halfExtents: [50, 1, 50], position: [0, -1, 0], fixed: true });
+  const groundBody = solver.addBox({ halfExtents: [50, 1, 50], position: [0, -1, 0], fixed: true });
 
   // Zero-copy instanced draws from the solver's body buffer. Instances run in
   // slot order and ragdolls are added whole, so instance i of the boxes is
   // ragdoll floor(i / 9) and instance i of the heads is ragdoll i: one ink ID
-  // per person, so people separate but joints stay seamless.
+  // per person, so people separate but joints stay seamless. The box filter
+  // excludes the ground by identity, not `fixed`: BodyMesh re-filters when bodies
+  // are added, and frozen (fixed) ragdolls must keep drawing and keep their index.
   const bodyMaterial = (inkId: Node<'uint'>): NodeMaterial => {
     const m = look === 'ink' ? createToonMaterial(INK_PALETTE[0]!, ramp) : new MeshStandardNodeMaterial({ roughness: 0.8 });
     if (look === 'ink') setInkId(m, float(inkId).add(1));
     return m;
   };
-  const boxes = solver.createMesh({ bodies: (b) => b.shape === 'box' && !b.fixed, material: bodyMaterial(instanceIndex.div(BOXES_PER_RAGDOLL)) });
+  const boxes = solver.createMesh({ bodies: (b) => b.shape === 'box' && b !== groundBody, material: bodyMaterial(instanceIndex.div(BOXES_PER_RAGDOLL)) });
   const heads = solver.createMesh({ bodies: 'sphere', material: bodyMaterial(instanceIndex) });
   scene.add(boxes, heads);
   const ink = look === 'ink' ? createInkPipeline(renderer, scene, camera, { fullWidthDistance: 30 }) : null;
@@ -180,7 +205,12 @@ async function main(): Promise<void> {
   const partOf = new Map<Body, { ragdoll: number; part: string }>();
   const limbJoints: Joint[] = [];
   const firstWave = new Set<Body>();
+  /** Bodies of ragdoll i, in RAGDOLL_PARTS order. */
+  const ragdollBodies: Body[][] = [];
+  const frozen = new Map<number, FrozenRecord<number>>();
+  const frozenBodies = new Set<Body>();
   let ragdollsSpawned = 0;
+  let simTime = 0;
   // `local` positions the ragdoll within its wave; `index` keeps jitter and colour unique.
   const spawnRagdoll = (index: number, baseY: number, local = index): void => {
     const slot = local % SPAWN_PER_LAYER;
@@ -205,11 +235,12 @@ async function main(): Promise<void> {
       if (index < GATE_RAGDOLLS) firstWave.add(body);
     });
     limbJoints.push(...ragdoll.limbJoints);
+    ragdollBodies[index] = ragdoll.bodies;
+    freezer?.register(index, simTime);
     ragdollsSpawned++;
   };
   for (let i = 0; i < GATE_RAGDOLLS; i++) spawnRagdoll(i, SPAWN_BASE_Y);
 
-  let simTime = 0;
   let phase: GatePhase = 'raining';
   const setPhase = (next: GatePhase, why: string): void => {
     console.info(`[GATE phase] t=${simTime.toFixed(2)} ${phase} -> ${next} (${why})`);
@@ -224,12 +255,40 @@ async function main(): Promise<void> {
   let peakFirstWaveMoving = 0;
   let bottomCohort: Body[] = [];
   let metrics: Metrics | null = null;
-  let lastDyn: BodyReadback[] = [];
+  /** Active bodies from the last read plus every frozen body at its record pose, speed 0. */
+  interface Sample { body: Body; position: readonly [number, number, number]; speed: number }
+  let lastSamples: Sample[] = [];
+  let lastMsPerStep: number | null = null;
+
+  // Runs straight after a read, before any step: PileSolver.freeze pins at the
+  // last-read pose. (Off the autorun, rAF keeps stepping while a read is in
+  // flight, so a body can be pinned a few frames stale; calm bodies move < 1 mm.)
+  const freezeSettled = (dyn: BodyReadback[]): void => {
+    if (!freezer) return;
+    const readOf = new Map(dyn.map((s) => [s.body, s]));
+    const samples = new Map<number, BodyReadback[]>();
+    ragdollBodies.forEach((bodies, r) => {
+      if (frozen.has(r)) return;
+      const parts = bodies.map((b) => readOf.get(b));
+      if (parts.every((p) => p !== undefined)) samples.set(r, parts);
+    });
+    for (const d of freezer.update(simTime, samples)) {
+      const bodies = ragdollBodies[d.group]!;
+      frozen.set(d.group, freezeRecord(d, simTime, samples.get(d.group)!));
+      solver.freeze(bodies);
+      for (const b of bodies) frozenBodies.add(b);
+    }
+  };
 
   const sampleMetrics = async (): Promise<void> => {
     const dyn = await solver.read();
-    if (dyn.length === 0) return;
-    lastDyn = dyn;
+    freezeSettled(dyn);
+    const samples: Sample[] = [];
+    for (const s of dyn) if (!frozenBodies.has(s.body)) samples.push({ body: s.body, position: s.position, speed: speedOf(s) });
+    const activeBodies = samples.length;
+    for (const r of frozen.values()) ragdollBodies[r.group]!.forEach((body, i) => samples.push({ body, position: recordPosition(r, i), speed: 0 }));
+    if (samples.length === 0) return;
+    lastSamples = samples;
     let meanSpeed = 0;
     let maxSpeed = 0;
     let settled = 0;
@@ -238,8 +297,8 @@ async function main(): Promise<void> {
     let cz = 0;
     let firstWaveCount = 0;
     let firstWaveMoving = 0;
-    for (const s of dyn) {
-      const speed = speedOf(s);
+    for (const s of samples) {
+      const speed = s.speed;
       meanSpeed += speed;
       maxSpeed = Math.max(maxSpeed, speed);
       if (speed < SETTLE_SPEED) settled++;
@@ -251,27 +310,29 @@ async function main(): Promise<void> {
         if (speed >= SETTLE_SPEED) firstWaveMoving++;
       }
     }
-    meanSpeed /= dyn.length;
-    cx /= dyn.length;
-    cz /= dyn.length;
-    const radii = dyn.map((s) => Math.hypot(s.position[0] - cx, s.position[2] - cz)).sort((a, b) => a - b);
+    meanSpeed /= samples.length;
+    cx /= samples.length;
+    cz /= samples.length;
+    const radii = samples.map((s) => Math.hypot(s.position[0] - cx, s.position[2] - cz)).sort((a, b) => a - b);
     const spreadRadius = radii[Math.floor(radii.length * 0.9)] ?? 0;
     let bottomMeanY: number | null = null;
     if (bottomCohort.length > 0) {
       const cohort = new Set(bottomCohort);
-      const ys = dyn.filter((s) => cohort.has(s.body)).map((s) => s.position[1]);
+      const ys = samples.filter((s) => cohort.has(s.body)).map((s) => s.position[1]);
       bottomMeanY = ys.length > 0 ? ys.reduce((a, b) => a + b, 0) / ys.length : null;
     }
     metrics = {
       firstWaveMoving: ragdollsSpawned > GATE_RAGDOLLS && firstWaveCount > 0 ? firstWaveMoving / firstWaveCount : null,
-      dynamicCount: dyn.length,
+      dynamicCount: samples.length,
       meanSpeed,
       maxSpeed,
-      settledFraction: settled / dyn.length,
+      settledFraction: settled / samples.length,
       pileHeight,
       spreadRadius,
       angleOfReposeDeg: spreadRadius > 0 ? (Math.atan2(pileHeight, spreadRadius) * 180) / Math.PI : 0,
       bottomMeanY,
+      frozenRagdolls: frozen.size,
+      activeBodies,
     };
     if (phase === 'poked') pokeWindowMaxSpeed = Math.max(pokeWindowMaxSpeed, maxSpeed);
     if (phase === 'compressing' && metrics.firstWaveMoving !== null) peakFirstWaveMoving = Math.max(peakFirstWaveMoving, metrics.firstWaveMoving);
@@ -339,7 +400,7 @@ async function main(): Promise<void> {
           verdicts.settle = evaluateSettle(m, 'settle');
           // The 50 lowest bodies, taken at the verdict: the autorun pokes in the
           // same tick, so a later 'settled' sample never happens.
-          bottomCohort = [...lastDyn].sort((a, b) => a.position[1] - b.position[1]).slice(0, 50).map((s) => s.body);
+          bottomCohort = [...lastSamples].sort((a, b) => a.position[1] - b.position[1]).slice(0, 50).map((s) => s.body);
           setPhase('settled', 'settle verdict recorded');
         } else {
           let note = 'bottom cohort unavailable';
@@ -347,6 +408,7 @@ async function main(): Promise<void> {
             note = `bottom-50 mean y ${compressionBaselineMeanY.toFixed(3)} -> ${m.bottomMeanY.toFixed(3)}`;
           }
           note += ` | wave set at most ${(peakFirstWaveMoving * 100).toFixed(1)}% of the settled pile moving`;
+          if (freezer) note += ` | freeze on: ${frozen.size} ragdolls frozen, and frozen bodies do not compress (re-promotion is M1.1e)`;
           verdicts.compression = `${evaluateSettle(m, 'compression')} | ${note}`;
           console.info(`[GATE compression] ${note}`);
           setPhase('compression-evaluated', 'compression verdict recorded');
@@ -361,7 +423,13 @@ async function main(): Promise<void> {
     }
   };
 
-  const snapshot = (): Snapshot => ({ t: +simTime.toFixed(2), phase, metrics });
+  const snapshot = (): Snapshot => ({
+    t: +simTime.toFixed(2),
+    phase,
+    metrics,
+    msPerStep: lastMsPerStep === null ? null : +lastMsPerStep.toFixed(2),
+    frozenRagdolls: frozen.size,
+  });
 
   const verdictClass = (v: string): string => (v.startsWith('PASS') ? 'pass' : v.startsWith('FAIL') ? 'fail' : 'pending');
   let lastFrameMs = 0;
@@ -372,6 +440,7 @@ async function main(): Promise<void> {
       `ragdolls ${ragdollsSpawned}  bodies ${solver.bodyCount}  t=${simTime.toFixed(1)}s  frame ${lastFrameMs.toFixed(1)} ms`,
       m ? `speed mean ${m.meanSpeed.toFixed(3)} max ${m.maxSpeed.toFixed(2)} m/s  settled ${(m.settledFraction * 100).toFixed(1)}%` : 'sampling...',
       m ? `pile ${m.pileHeight.toFixed(2)} m  spread r90 ${m.spreadRadius.toFixed(2)} m  repose ~${m.angleOfReposeDeg.toFixed(1)} deg` : '',
+      freezer ? `freeze: ${frozen.size} ragdolls frozen  ${m ? m.activeBodies : '?'} bodies active${lastMsPerStep === null ? '' : `  step ${lastMsPerStep.toFixed(1)} ms`}` : '',
       `settle:   <span class="${verdictClass(verdicts.settle)}">${verdicts.settle}</span>`,
       `poke:     <span class="${verdictClass(verdicts.poke)}">${verdicts.poke}</span>`,
       `compress: <span class="${verdictClass(verdicts.compression)}">${verdicts.compression}</span>`,
@@ -446,6 +515,17 @@ async function main(): Promise<void> {
     pause: (p = true) => { paused = p; },
     state: () => ({ ...snapshot(), verdicts: { ...verdicts }, ragdolls: ragdollsSpawned }),
     tune: (t) => solver.tune(t),
+    freezeStats: () => {
+      if (!freezer) return null;
+      const records = [...frozen.values()];
+      return {
+        rule: freezer.rule,
+        frozenRagdolls: records.length,
+        still: records.filter((r) => r.reason === 'still').length,
+        age: records.filter((r) => r.reason === 'age').length,
+        activeRagdolls: freezer.active,
+      };
+    },
   };
 
   // Pipelines compile lazily on the first step; trap their validation errors
@@ -465,7 +545,7 @@ async function main(): Promise<void> {
     let pokeIssued = false;
     let dropIssued = false;
     const finish = (timedOut: boolean): void => {
-      window.__gateReport = { done: true, timedOut, simTime: +simTime.toFixed(1), verdicts: { ...verdicts }, log };
+      window.__gateReport = { done: true, timedOut, simTime: +simTime.toFixed(1), verdicts: { ...verdicts }, freeze: freezer?.rule ?? null, log };
       console.info('[GATE] AUTORUN COMPLETE', JSON.stringify({ timedOut, verdicts }));
     };
     const tick = async (): Promise<void> => {
@@ -480,7 +560,12 @@ async function main(): Promise<void> {
         setTimeout(() => pump.port2.postMessage(0), 100);
         return;
       }
+      // GPU-complete time per step for this batch: the cost-vs-frozen curve.
+      await device.queue.onSubmittedWorkDone();
+      const t0 = performance.now();
       for (let i = 0; i < 30; i++) stepSim();
+      await device.queue.onSubmittedWorkDone();
+      lastMsPerStep = (performance.now() - t0) / 30;
       steps += 30;
       await sampleMetrics();
       updatePhase();
