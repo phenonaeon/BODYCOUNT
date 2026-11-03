@@ -237,6 +237,12 @@
 - `node tools/cloud/run-bench.mjs <bench> --query "..." [--cache <dir>]`. Docs, flags and outputs (result.json, console.log, final.png) in `tasks/cloud-harness.md`.
   - Needs Chromium flags `--use-angle=swiftshader --enable-unsafe-swiftshader`, or the device is lost on the first canvas draw.
   - CPU-only (4 cores): absolute ms are not GPU numbers, only relative ones mean anything. At 500 ragdolls the gate runs ~1.2–2 s/step, so cloud runs use the gate's new `?ragdolls=`/`?wave=` (also `?render=0`, `__gateBooted`, a snapshot on every phase change).
+- **Pages that import Rapier** (witness bench, the app) can't be served here (no npm). For those, `.github/workflows/cloud-bench.yml` runs the same harness on a GitHub runner against `vite`. Trigger it by editing and pushing `tools/cloud/ci-request.json` (`{bench, query, timeout}`); results go in the run log summary and the `bench-out` artifact. `run-bench.mjs --url` points the harness at any running server.
+- **Shell (M1.1e) first run, 40 + 10 ragdolls, `?shell=1&render=0`:**
+  - settle PASS; all 40 shelled (out of the solver, drawn from records); ms/step 139–153 → 41 (SwiftShader).
+  - The wave re-promoted 34 ragdolls (max lift 1.16 m), then re-shelled 50; compression PASS (trivially: shelled bodies don't compress). No errors.
+  - Found and fixed a hang: with nothing active, the poke never resolved; it now records SKIPPED.
+- **Ring bench smoke** (`?visited=10`): boots clean. Legend: 317,819 deaths = 1.3% of a ring; at orbit 1 figure = 1 M deaths, so the ring is one figure (honest, and nearly invisible: ring Q2).
 - **First cloud results (100 + 20 ragdolls, not the 500 + 100 verdicts):**
   - Freeze off: settle PASS at t=22.5, poke PASS, **compression FAIL** (maxSpeed 1.48 > 1). Recheck at full size on a GPU.
   - Freeze on: all PASS, but compression is trivial (frozen bodies don't compress).
