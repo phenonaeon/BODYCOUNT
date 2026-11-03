@@ -1,7 +1,7 @@
 // Witness skeleton logic test (todo M1.5), on the real corpus: the Bhopal
 // stage frame, the emission schedule, ballistic launches and the Rapier → AVBD
 // promotion policy, run end to end without a browser.
-// Usage: npm run witness:test
+// Usage: npm run witness:test (also runs tools/witness/handoff.mts at the end)
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -316,3 +316,8 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nwitness skeleton logic verified');
+
+// The handoff layer (Rapier hero layout, posed constructor, pile surface) rides
+// on the same CI step: `npm run witness:test` runs both files.
+console.log('\n=== tools/witness/handoff.mts ===');
+await import('./handoff.mts');
