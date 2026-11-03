@@ -45,6 +45,9 @@ export interface ShellStats {
   pinned: number;
   slabs: number;
   promoted: number;
+  /** Re-promotions by trigger: an active body about to land, or an over-steep cell. */
+  promotedImpact: number;
+  promotedSteep: number;
   /** Pinned records waiting because shelling them would bury an active body (last pass). */
   waitingOnBury: number;
   /** Pinned records that hang off the grid and stay pinned. */
@@ -140,6 +143,8 @@ export class GateShell {
   private readonly host: ShellHost;
   readonly draw: FrozenDraw;
   private promotedTotal = 0;
+  private promotedImpact = 0;
+  private promotedSteep = 0;
   private maxLift = 0;
   private waitingOnBury = 0;
 
@@ -167,6 +172,8 @@ export class GateShell {
       pinned: this.pinned.size,
       slabs: this.columns.size,
       promoted: this.promotedTotal,
+      promotedImpact: this.promotedImpact,
+      promotedSteep: this.promotedSteep,
       waitingOnBury: this.waitingOnBury,
       offGrid: this.offGrid.size,
       maxLift: +this.maxLift.toFixed(3),
@@ -248,6 +255,8 @@ export class GateShell {
       this.shelled.delete(p.key);
       this.draw.hide(p.key);
       this.maxLift = Math.max(this.maxLift, p.lift);
+      if (p.reason === 'impact') this.promotedImpact++;
+      else this.promotedSteep++;
       const ragdoll = addRagdollAtPoses(this.host.solver, record.poses, { lift: p.lift, joints: this.host.joints, yieldForce: this.host.yieldForce });
       this.host.rebuilt(p.key, ragdoll);
       promoted.push(p.key);

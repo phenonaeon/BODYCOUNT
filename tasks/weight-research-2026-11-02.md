@@ -175,3 +175,23 @@ Local GPU session after the cloud session. Tools: `__gate.profile()` (new; `Pile
 | Witness bench | 82 ms at 380 active | 32.8 ms average, 60.8 max, over the full run |
 
 The shell still fails its verdicts on speed (settle max 3.9 m/s, compression max 6.2 m/s): 464 re-promotions, lifts to 3.3 m, 699 cells queued at the end. That is the churn, not cost.
+
+## 7. Shell churn, measured 2026-11-03 (laptop; other sessions shared the GPU, so ms/step is not comparable)
+New counters: `__gate.shellStats().promotedImpact / promotedSteep`. Before the fix, every promotion was an impact (72 impact, 0 steep by t=15.5), saturating the cap of 4 per call.
+
+**Loop a: false impacts (fixed).**
+- `predictLanding` followed every active body in free fall for the 0.5 s horizon.
+- A body resting on something the field does not hold (another active body, or a pinned ragdoll) sits above the column tops. Imagined falling, it "lands" at up to g·0.5 = 4.9 m/s, over the 2 m/s threshold.
+- Logged: 2,979 of 3,122 predicted impacts at ≥ 2 m/s came from bodies with vy > −0.5 m/s.
+- Fix: `ReposeRule.fallingSpeed` (1 m/s, the gate's settle bound). A body slower than that moves at its own velocity, with no gravity. Three new node checks.
+- Result: 12 promotions by t=11.5 (8 impact, 4 steep), against 40 before.
+
+**Loop b: lift drops (open).**
+- Lift distribution over the first 36 promotions: 0 at ≤ 0.1 m, 1 below 0.3 m, 22 between 0.3 and 1 m, 13 at ≥ 1 m (up to 2.9 m).
+- The design expected ~2 cm. Ragdolls interleave within 0.4 m cells, but a cell's slab stands for its highest remaining top. A re-promoted ragdoll therefore overlaps the slabs of the neighbours that share its cells and is raised to clear them.
+- Dropped from 0.3–3 m, it lands at 2.4–7.7 m/s, which is a real impact. That promotes more, and churn resumes from t≈20 (impact promotions ~8/s, ejection spikes up to 14.7 m/s, active count climbing back above 1,000).
+
+Options for loop b:
+1. **Promote the overlap cluster instead of lifting (recommended).** A ragdoll comes back together with every record that rises above its bottom in a shared cell, so the real neighbours return as bodies and nothing needs a lift beyond the 5 cm quantum. Needs a cluster-aware cap: skip a seed whose cluster exceeds it. Physically honest: a disturbance wakes the local tangle, not one body teleported upward.
+2. **Lower the shared columns instead of lifting.** Slabs in shared cells drop below the promoted ragdoll, and actives may then sink into a shelled neighbour's drawn pose there (visible interpenetration). Cheaper, but it trades a drop for a visual fault.
+3. **Collision groups:** the rebuilt ragdoll ignores slabs until it is clear of them. three-avbd supports groups, but the "clear" test and the timing are new machinery.

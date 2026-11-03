@@ -44,6 +44,13 @@ export interface ReposeRule {
   maxQueue: number;
   /** Gravity's y (m/s²) for the ballistic path. */
   gravity: number;
+  /**
+   * Downward speed (m/s) below which a body counts as supported, not falling: its
+   * path gets no gravity. Most active bodies rest on things the field does not
+   * hold (other active bodies, pinned ragdolls); followed in free fall for the
+   * horizon they "land" at up to g·horizon and re-promote the core under them.
+   */
+  fallingSpeed: number;
 }
 
 /**
@@ -66,6 +73,10 @@ export const REPOSE_DEFAULTS: Readonly<ReposeRule> = {
   maxChecks: 256,
   maxQueue: 4096,
   gravity: -9.81,
+  // The gate's settle bound (max speed <= 1 m/s): slower than that is not falling.
+  // Measured 2026-11-03: free-falling every active body made 95% of the shell's
+  // predicted impacts come from bodies with vy ≈ 0, and the shell never settled.
+  fallingSpeed: 1,
 };
 
 /** Slope baseline in cells. */
@@ -105,23 +116,27 @@ export interface Landing {
 }
 
 /**
- * Follows a body's ballistic path for `rule.horizon` seconds (16 steps) and returns
- * where it first reaches the quantized column tops, or null. A body already
- * touching the surface lands at once.
+ * Follows a body's path for `rule.horizon` seconds (16 steps) and returns where it
+ * first reaches the quantized column tops, or null. A body already touching the
+ * surface lands at once. Only a body coming down faster than `fallingSpeed` is
+ * ballistic; a slower one is held up by something and moves at its own velocity.
+ * (A body at the top of its arc is missed until the next sample; it lands at most
+ * g·horizon fast.)
  */
 export function predictLanding<K>(hf: HeightField<K>, body: Mover, rule: Readonly<ReposeRule>): Landing | null {
   const STEPS = 16;
   const p = [body.position[0] ?? 0, body.position[1] ?? 0, body.position[2] ?? 0];
   const v = [body.velocity[0] ?? 0, body.velocity[1] ?? 0, body.velocity[2] ?? 0];
   const dt = rule.horizon / STEPS;
+  const g = v[1]! <= -rule.fallingSpeed ? rule.gravity : 0;
   for (let s = 0; s <= STEPS; s++) {
     const t = s * dt;
     const x = p[0]! + v[0]! * t;
-    const y = p[1]! + v[1]! * t + 0.5 * rule.gravity * t * t;
+    const y = p[1]! + v[1]! * t + 0.5 * g * t * t;
     const z = p[2]! + v[2]! * t;
     const cell = hf.cellAt(x, z);
     if (cell < 0 || hf.stack(cell).length === 0) continue;
-    if (y - body.radius <= quantizeUp(hf.spec, hf.height(cell))) return { point: [x, y, z], speed: Math.max(0, -(v[1]! + rule.gravity * t)), at: t };
+    if (y - body.radius <= quantizeUp(hf.spec, hf.height(cell))) return { point: [x, y, z], speed: Math.max(0, -(v[1]! + g * t)), at: t };
   }
   return null;
 }
@@ -170,7 +185,7 @@ export class Relaxer<K> {
   constructor(rule: Partial<ReposeRule> = {}) {
     this.rule = { ...REPOSE_DEFAULTS, ...rule };
     const r = this.rule;
-    if (!(r.reposeDeg > 0 && r.reposeDeg < 90 && r.baseline > 0 && r.band >= 0 && r.cap >= 1 && r.impactRadius >= 0 && r.horizon >= 0 && r.maxChecks >= 1 && r.maxQueue >= 1)) {
+    if (!(r.reposeDeg > 0 && r.reposeDeg < 90 && r.baseline > 0 && r.band >= 0 && r.cap >= 1 && r.impactRadius >= 0 && r.horizon >= 0 && r.maxChecks >= 1 && r.maxQueue >= 1 && r.fallingSpeed >= 0)) {
       throw new Error(`bad repose rule ${JSON.stringify(r)}`);
     }
   }

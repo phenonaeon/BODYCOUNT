@@ -92,7 +92,9 @@
   - **Acceptance (user, GPU):** compare `?auto=1&shell=1` with `?auto=1&freeze=1`. Pass = ms/step tracks the active shell, not the total, all three verdicts still pass, and slabs/re-promotions read as bodies, not steps.
   - *Run 2026-11-03 (laptop): FAIL, two causes (research §6).*
     1. ~~**Cost: three-avbd 0.3.0's colour cap ratchets**~~ *fixed by D-022 (WGSL patch)*: shell gate now 32–40 ms/step, flat, and completes at t=64.
-    2. **Churn: the shell does not converge. NEXT.**
+    2. **Churn: the shell does not converge. NEXT.** *Diagnosed 2026-11-03 (research §7): two loops.*
+       - **a. False impacts, fixed:** `predictLanding` free-fell every active body. 95% of predicted impacts (2,979 of 3,122) came from bodies with vy ≈ 0, resting on actives or pinned ragdolls the field does not hold. Now only bodies coming down faster than `fallingSpeed` (1 m/s, the settle bound) are ballistic. Promotions by t=11 dropped from 40 to 12.
+       - **b. Lift drops, open (needs your call):** 35 of 36 re-promotions were lifted ≥ 0.3 m, and 13 by ≥ 1 m. Ragdolls interleave inside 0.4 m cells, so a re-promoted one overlaps its neighbours' slabs and must be raised to clear them. The drop is a real impact, which promotes more, and churn resumes from t≈20 (ejections to 14.7 m/s).
        - Re-promotions never stop: 464 by t=64, 699 cells still queued, lifts up to 3.3 m.
        - Verdicts with the patch: settle FAIL (max 3.89 m/s), poke PASS, compression FAIL (max 6.22 m/s).
        - Untuned: cell size, repose 35°, the impact rule, and lift. Find which trigger dominates (impact vs over-steep) before tuning.

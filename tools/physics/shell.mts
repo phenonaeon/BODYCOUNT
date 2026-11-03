@@ -258,6 +258,11 @@ const recordAt = (id: number, x: number, y: number, z: number) => freezeRecord({
   check(predictLanding(hf, { position: [3.5, 3, 3.5], velocity: [0, -6, 0], radius: 0.2 }, rule) === null, 'a body over empty ground lands on no record');
   const resting = predictLanding(hf, { position: [0.1, 1.2, 0.1], velocity: [0, 0, 0], radius: 0.2 }, rule);
   check(!!resting && resting.at === 0 && resting.speed < rule.impactSpeed, 'a body resting on the surface touches it, too slowly to disturb');
+  // Held 0.5 m over the column top by something the field does not hold (an active or pinned body).
+  check(predictLanding(hf, { position: [0.1, 1.7, 0.1], velocity: [0, 0, 0], radius: 0.2 }, rule) === null, 'a body at rest above the surface is supported, not falling: no landing');
+  check(predictLanding(hf, { position: [0.1, 1.7, 0.1], velocity: [0, -0.5, 0], radius: 0.2 }, rule) === null, 'a body settling slower than fallingSpeed does not fall freely: no landing within the horizon');
+  const slowFall = predictLanding(hf, { position: [0.1, 1.7, 0.1], velocity: [0, -1.5, 0], radius: 0.2 }, rule);
+  check(!!slowFall && slowFall.speed > 1.5, `a body coming down faster than fallingSpeed is ballistic: gravity adds speed (${slowFall?.speed.toFixed(2)} m/s)`);
   const relax = new Relaxer<number>();
   check(relax.step(hf, [resting!]).promoted.length === 0, 'a slow landing promotes nothing');
   const cells = impactCells(hf, falling!, rule);
