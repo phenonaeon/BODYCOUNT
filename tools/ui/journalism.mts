@@ -1,7 +1,8 @@
 // Journalism + accessibility data layer test (M2), run on the real corpus.
 // Covers the pure modules: counts, inline markup, text equivalents, "show as
 // number" figures, corrections validation, methodology quotes, presentation
-// (reduced-motion) resolution, and the globe's keyboard rules (orbitKeys.ts).
+// (reduced-motion) resolution, the globe's keyboard rules (orbitKeys.ts) and
+// the site-index camera move (orbitFlight.ts).
 // The DOM modules (src/ui/*.ts except motion.ts)
 // need a browser and are not exercised here.
 // Usage: npm run ui:journalism
@@ -10,13 +11,25 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  FLIGHT_MAX_S,
+  flightPose,
+  groundAngle,
+  planFlight,
+  SITE_VIEW_MAX_ALT,
+  SITE_VIEW_MIN_ALT,
+  siteView,
+} from '../../src/camera/orbitFlight.ts';
+import {
   applyOrbitKey,
   globeOwnsKey,
   KEY_PAN_FRACTION,
   KEY_PAN_MAX_DEG,
+  KEY_TILT_STEP,
+  KEY_TURN_STEP,
   KEY_ZOOM_FACTOR,
   keyPanDegrees,
   ORBIT_MAX_ALT,
+  ORBIT_MAX_TILT,
   ORBIT_MIN_ALT,
   orbitKeyAction,
 } from '../../src/camera/orbitKeys.ts';
@@ -228,9 +241,9 @@ check(toggleNumber('auto') === 'number' && toggleNumber('number') === 'auto' && 
   check([1_000, 10_000, 250_000].every((alt) => near(asMetres(keyPanDegrees(alt, FOV)), KEY_PAN_FRACTION * span(alt))), `pan step = ${KEY_PAN_FRACTION.toString()} of the visible ground span (1 km: ${asMetres(keyPanDegrees(1_000, FOV)).toFixed(0)} m per press)`);
   check(near(keyPanDegrees(2_000, FOV), 2 * keyPanDegrees(1_000, FOV)), 'pan step is proportional to altitude');
   check(keyPanDegrees(20_000_000, FOV) === KEY_PAN_MAX_DEG && keyPanDegrees(ORBIT_MAX_ALT, FOV) === KEY_PAN_MAX_DEG, `pan step capped at ${KEY_PAN_MAX_DEG.toString()}° from orbit`);
-  const view = { lon: 77.41, lat: 23.26, altitude: 100_000, heading: 0 };
-  const press = (key: string, v = view): ReturnType<typeof applyOrbitKey> => {
-    const a = orbitKeyAction(key);
+  const view = { lon: 77.41, lat: 23.26, altitude: 100_000, tilt: 0, heading: 0 };
+  const press = (key: string, v = view, shift = false): ReturnType<typeof applyOrbitKey> => {
+    const a = orbitKeyAction(key, shift);
     if (!a) throw new Error(`no action for ${key}`);
     return applyOrbitKey(v, a, FOV);
   };
@@ -252,17 +265,72 @@ check(toggleNumber('auto') === 'number' && toggleNumber('number') === 'auto' && 
   check(wrapped.lon >= -180 && wrapped.lon < -170 && wrappedW.lon <= 180 && wrappedW.lon > 170, 'lon wraps across the antimeridian both ways');
   check(['a', 'Enter', ' ', 'Tab', 'Escape', '1', 'PageUp'].every((k) => orbitKeyAction(k) === null), 'other keys (letters, Enter, Space, Tab, Escape, digits) are not taken');
 
+  // Tilt and heading (Shift+arrows) and Home.
+  const shift = (key: string, v = view): ReturnType<typeof applyOrbitKey> => press(key, v, true);
+  const tilted = shift('ArrowUp');
+  check(near(tilted.tilt, KEY_TILT_STEP) && tilted.lon === view.lon && tilted.lat === view.lat && tilted.altitude === view.altitude && tilted.heading === view.heading, `Shift+ArrowUp tilts ${((KEY_TILT_STEP * 180) / Math.PI).toFixed(0)}° toward the horizon and nothing else`);
+  check(shift('ArrowDown').tilt === 0 && shift('ArrowUp', { ...view, tilt: ORBIT_MAX_TILT - 0.01 }).tilt === ORBIT_MAX_TILT, 'tilt is clamped between straight down and the controller limit');
+  const turnedRight = shift('ArrowRight');
+  check(near(turnedRight.heading, KEY_TURN_STEP) && near(shift('ArrowLeft').heading, -KEY_TURN_STEP) && turnedRight.lon === view.lon && turnedRight.tilt === view.tilt, `Shift+ArrowRight/Left turn the heading by ${((KEY_TURN_STEP * 180) / Math.PI).toFixed(0)}°`);
+  let spun: ReturnType<typeof applyOrbitKey> = view;
+  for (let i = 0; i < 24; i++) spun = shift('ArrowRight', spun);
+  check(Math.abs(spun.heading) < 1e-9 && shift('ArrowRight', { ...view, heading: Math.PI - 0.01 }).heading < 0, 'heading wraps into [-180°, 180°); a full turn of presses comes back to north');
+  check(near(press('+', view, true).altitude, press('+').altitude) && near(press('-', view, true).altitude, press('-').altitude), 'Shift does not change + and - (+ is itself shifted on most layouts)');
+  const away = { lon: 10, lat: 20, altitude: 5_000, tilt: 0.7, heading: 1.2 };
+  const home = press('Home', away);
+  check(home.tilt === 0 && home.heading === 0 && home.lon === away.lon && home.lat === away.lat && home.altitude === away.altitude, 'Home faces north straight down, over the same point');
+  check(press('ArrowUp', away).tilt === away.tilt && press('+', away).heading === away.heading, 'pan and zoom keep tilt and heading');
+
   const globe = { name: 'canvas' };
   const body = { name: 'body' };
   const html = { name: 'html' };
   const ev = (target: unknown, extra: Partial<Parameters<typeof globeOwnsKey>[0]> = {}): Parameters<typeof globeOwnsKey>[0] => ({
     target, ctrlKey: false, metaKey: false, altKey: false, isComposing: false, defaultPrevented: false, ...extra,
   });
-  const owns = (e: Parameters<typeof globeOwnsKey>[0]): boolean => globeOwnsKey(e, globe, [body, html]);
-  check(owns(ev(globe)) && owns(ev(body)) && owns(ev(html)), 'the globe owns keys when it or nothing has focus');
+  const owns = (e: Parameters<typeof globeOwnsKey>[0]): boolean => globeOwnsKey(e, globe);
+  check(owns(ev(globe)), 'the globe owns its keys while it has focus');
+  check(!owns(ev(body)) && !owns(ev(html)), 'SC 2.1.4: with nothing focused (body or html target) no globe key fires');
   check(!owns(ev({ name: 'button' })) && !owns(ev({ name: 'source-card heading' })) && !owns(ev({ name: 'input' })), 'a focused control, card or field keeps its keys');
   check(!owns(ev(globe, { ctrlKey: true })) && !owns(ev(globe, { metaKey: true })) && !owns(ev(globe, { altKey: true })), 'modified presses are never taken (Ctrl/Cmd and +/- is browser zoom)');
   check(!owns(ev(globe, { isComposing: true })) && !owns(ev(globe, { defaultPrevented: true })), 'IME composition and handled events are left alone');
+}
+
+// --- site-index camera move (orbitFlight.ts) --------------------------------
+{
+  const near = (a: number, b: number, eps = 1e-9): boolean => Math.abs(a - b) <= eps * Math.max(1, Math.abs(a), Math.abs(b));
+  const at = { lon: 77.41, lat: 23.26, altitude: 20_000_000, tilt: 0.4, heading: 0.3 };
+  const panama = { lon: -79.6, lat: 9.0 };
+  const to = siteView(at, panama);
+  check(to.lon === panama.lon && to.lat === panama.lat && to.tilt === 0 && to.heading === at.heading, 'a site pick ends straight down over the site, heading kept');
+  check(siteView({ ...at, altitude: 1_000 }, panama).altitude === SITE_VIEW_MIN_ALT && siteView({ ...at, altitude: ORBIT_MAX_ALT }, panama).altitude === SITE_VIEW_MAX_ALT && siteView({ ...at, altitude: 8e6 }, panama).altitude === 8e6, `site altitude held within ${(SITE_VIEW_MIN_ALT / 1e3).toFixed(0)}-${(SITE_VIEW_MAX_ALT / 1e3).toFixed(0)} km, else kept`);
+  const f = planFlight(at, to);
+  check(f.duration > 0 && f.duration <= FLIGHT_MAX_S && FLIGHT_MAX_S < 5, `flight lasts ${f.duration.toFixed(2)} s (cap ${FLIGHT_MAX_S.toString()} s, under the SC 2.2.2 five seconds)`);
+  const start = flightPose(f, 0).pose;
+  const end = flightPose(f, f.duration);
+  check(near(start.lon, at.lon) && near(start.lat, at.lat) && near(start.altitude, at.altitude) && start.tilt === at.tilt, 'the flight starts at the current view');
+  check(end.done && end.pose.lon === to.lon && end.pose.lat === to.lat && end.pose.altitude === to.altitude && end.pose.tilt === 0 && flightPose(f, 99).done, 'it lands exactly on the site view');
+  const mid = flightPose(f, f.duration / 2).pose;
+  check(near(groundAngle(at, mid), groundAngle(mid, to)) && near(groundAngle(at, mid) + groundAngle(mid, to), groundAngle(at, to)), 'the ground point follows the great circle (midpoint halfway along it)');
+  let steady = true;
+  let last = -1;
+  for (let i = 0; i <= 50; i++) {
+    const a = groundAngle(at, flightPose(f, (f.duration * i) / 50).pose);
+    if (a < last - 1e-12) steady = false;
+    last = a;
+  }
+  check(steady, 'progress along the arc never turns back');
+  const low = { lon: 10, lat: 50, altitude: 3_000_000, tilt: 0, heading: 0 };
+  const far = planFlight(low, siteView(low, { lon: 150, lat: -30 }));
+  check(near(flightPose(far, far.duration / 2).pose.altitude, far.peak) && far.peak > low.altitude, `a long hop climbs (peak ${(far.peak / 1e3).toFixed(0)} km at mid-flight)`);
+  const short = planFlight(low, siteView(low, { lon: 10.5, lat: 50 }));
+  const shortAlt = Array.from({ length: 21 }, (_, i) => flightPose(short, (short.duration * i) / 20).pose.altitude);
+  check(short.peak === low.altitude && shortAlt.every((a) => near(a, low.altitude)), 'a short hop at the same altitude does not climb');
+  const wrap = planFlight({ ...low, lon: 170, lat: 0 }, siteView(low, { lon: -170, lat: 0 }));
+  check(Math.abs(Math.abs(flightPose(wrap, wrap.duration / 2).pose.lon) - 180) < 1e-6, 'a hop across the antimeridian goes the short way (through 180°)');
+  const anti = planFlight({ ...low, lon: 0, lat: 0 }, siteView(low, { lon: 180, lat: 0 }));
+  check(Array.from({ length: 11 }, (_, i) => flightPose(anti, (anti.duration * i) / 10).pose).every((p) => Number.isFinite(p.lon) && Number.isFinite(p.lat) && Number.isFinite(p.altitude)), 'antipodal hops stay finite');
+  const turned = planFlight({ ...low, heading: 3 }, { ...low, heading: -3 });
+  check(Math.abs(flightPose(turned, turned.duration / 2).pose.heading) > 3, 'heading takes the short way round');
 }
 
 if (failures > 0) {
