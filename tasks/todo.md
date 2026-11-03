@@ -68,12 +68,19 @@
 **M1.1 Solver swap + settle layer (D-021, supersedes the island-sleep plan).** The remaining physics risk. Spike numbers are in tasks/weight-research-2026-11-02.md.
 - [x] *(old plan, done on the fork, kept for history)* island sleep, D-019 swing/twist limits, damping. Gate run C on 2026-11-02 showed the limit fix holds, but sleep saves no compute.
 - [x] Spike: the gate pile on three-avbd (`src/dev/spike-avbd/`). 1 substep, plastic yield 40: 100% settled at t=9.5, 30–36 ms/step on the laptop vs ~400 ms on the fork.
-- [x] **a. Swap.** `PileSolver` wraps three-avbd (pinned version; check 0.4.0 from GitHub against npm's 0.3.0). Port the gate harness and its probes (outliers, settle verdict, poke, compression) to it. Draw through BodyMesh or our toon/ink materials with per-ragdoll ink IDs. Strict typecheck + lint stay green.
+- [x] **a. Swap.** `PileSolver` wraps three-avbd (pinned version; check 0.4.0 from GitHub against npm's 0.3.0). *Pinned to exactly 0.3.0 on 2026-11-03; the 0.4.0 notes are in research §5.* Port the gate harness and its probes (outliers, settle verdict, poke, compression) to it. Draw through BodyMesh or our toon/ink materials with per-ragdoll ink IDs. Strict typecheck + lint stay green.
   - *Done 2026-11-02 (3df7560).* Gate on the laptop: settle PASS (99.7% settled, max 0.34 m/s, pile 5.3 m), poke PASS, compression PASS; 716 of 4800 limb joints bent >30°.
 - [x] **b. Retire the fork.** Delete `src/physics/avbd/upstream/` and `tools/vendor/` (415 MB). The patches stay in git history.
   - *Done 2026-11-03.* `upstream/` and the dead `ragdollLimits.ts` (D-019 now rides on plastic joints) removed; eslint ignore and ARCHITECTURE updated. `tools/vendor/` is gitignored, so delete any local clone by hand.
 - [ ] **c. Look pass with the user.** Pick the D-019 yield force under ink (start in 15–40). Damping only if the soft end won't settle. This replaces the old 1.E.10 watch: heavy, uncanny bend, never comic.
-- [ ] **d. Freeze tier.** Settled ragdolls leave the solver as static records (ID, pose, transform) and render instanced. Freeze rule: below speed for T seconds, or past an age cap. The gate measures solver cost flat as the frozen count grows.
+- [~] **d. Freeze tier.** Settled ragdolls leave the solver as static records (ID, pose, transform) and render instanced. Freeze rule: below speed for T seconds, or past an age cap. The gate measures solver cost flat as the frozen count grows.
+  - *Built 2026-11-03 (cloud, no GPU): code + node test done, GPU verdict open.*
+    - `src/physics/avbd/freeze.ts`: `FreezeTracker` (whole ragdoll; every part < `speed` and < `spin` for `hold` s, or `ageCap` s since spawn) and `FrozenRecord` (ID + 10 part poses). `npm run physics:freeze` tests it (in CI).
+    - `PileSolver.freeze()` pins bodies with `setFixed(true)`. In 0.3.0, fixed bodies drop out of graph colouring, so they leave the iterative solve but still carry the pile. Broadphase still sees them; M1.1e takes them out entirely. **Not** `setEnabled(false)` (0.4): dispatch stays at the slot high-water mark (research §5).
+    - Frozen ragdolls still draw through BodyMesh. The separate instanced draw from records waits for M1.1e, when they leave the solver.
+    - Gate: `?freeze=1` (opt-in; the default run is unchanged), with `freezeSpeed/Spin/Hold/Age` overrides. Metrics count frozen bodies at speed 0. HUD shows frozen count / active bodies / step ms. `__gate.freezeStats()`. Every autorun snapshot carries `msPerStep` (GPU-complete) and `frozenRagdolls`, so `__gateReport.log` is the cost-vs-frozen curve.
+    - Known side effects with freeze on: frozen bodies do not compress (the compression note says so), and poke can only hit active bodies.
+  - **Acceptance (user, GPU):** run `?auto=1` and `?auto=1&freeze=1` and compare `__gateReport.log` msPerStep against frozenRagdolls. Pass = ms/step falls as the frozen count rises, and all three verdicts still pass. If ms/step stays flat, the cost is broadphase or contacts, which moves the work to M1.1e.
 - [ ] **e. Active shell over frozen core** (needed before the counts exceed the active budget): the heightfield collider, angle-of-repose relaxation and re-promotion on impact (research §2, §4).
 - **Fail path:** fix the fork per research §1 (per-colour active lists, batched submits).
 
@@ -173,7 +180,7 @@
     - A sub-pixel arc width rasterized into dashes.
     - Stones lean 0.7 toward a steep camera, so an upright slab doesn't read as a bar from orbit.
   - **Open:**
-    - Lighting accomplices on *approach* (D-011 wording); selection does it now.
+    - ~~Lighting accomplices on *approach* (D-011 wording)~~ *done 2026-11-03*: `approachedEvent()` in `placement.ts` (enter at 250 km, exit at 350 km). The bench lights the clicked event, else the approached one, and opens no card on approach. Tested in `earth:markers`. **The radii need your eye.**
     - Polygon/polyline extents.
     - Logos (M2).
     - `GlobeControls` spike (M1.3); it needs your hands on it.
@@ -226,6 +233,7 @@
 |---|---|---|
 | ~~three **r187**~~ | **Done 2026-11-02** | Upgraded. #34606 (polygonOffset with reversed depth) is in. Earth bench pixel A/B vs r186 within noise. One break, fixed: a bare `renderer.render()` of inked materials compiles to an empty output struct, so the gate fallback renders through the ink pipeline. |
 | TypeScript **7.1** stable + typescript-eslint TS7 support | TS 7.1: 2026-11-24 | Upgrade TS 6.0.3 → 7.x. Until then, stay put. |
+| three-avbd **0.4.0** on npm | soon (notes written 2026-11-02) | Upgrade from the 0.3.0 pin. Breaking: `body.set` is a partial patch, `read()` returns `{ step }`. Run the gate. Consider `BodyPool` and fixed storage for the active shell (research §5). |
 | dimforge **nexus** JS bindings | Q1 2027 check | Re-evaluate the pile solver (WebGPU, multibodies, maintained) |
 | Rapier soft bodies (canary 2026-09-19, breaks `step()`) | when stable | Evaluate for cloth / soft tissue, Phase 3 |
 | Natural Earth 6.0 | draft only [unverified] | Swap in if released before Phase 2 |

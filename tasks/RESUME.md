@@ -2,12 +2,28 @@
 
 *Last session: 2026-11-03. The plan is tasks/todo.md v0.3; decisions run through D-021.*
 
-## 2026-11-03 — M1.1a done, M1.1b done
-- **M1.1a** (3df7560): `PileSolver` over three-avbd, gate ported. Settle/poke/compression PASS on the laptop.
-- **M1.1b**: fork deleted (`src/physics/avbd/upstream/`, dead `ragdollLimits.ts`). Delete your local `tools/vendor/` clone by hand (gitignored).
-- **Not verified this session:** typecheck/lint. The cloud env could not reach registry.npmjs.org, so no `node_modules`. Static check: no remaining imports of the deleted files. CI is the check.
-- **NEXT: M1.1c** — look pass with the user: D-019 yield force under ink (15–40), visible tab, gate at `/src/dev/gate/index.html`. Needs the user's GPU and eye. Then M1.1d freeze tier (doable without the user).
-- Open from M1.1a: `three-avbd` is `^0.3.0`, not pinned; check 0.4.0 on GitHub vs npm.
+## 2026-11-03 — cloud session: M1.1b, M1.1d code, M1.4 approach lighting
+**Environment:** cloud, no GPU and no npm registry (DNS blocked), so no `node_modules` and no browser runs. GitHub works. **CI now runs on `claude/**` pushes** and is the typecheck/lint/build check for cloud sessions. Every commit below is CI-green, and the node checks (`earth:*`, `physics:freeze`) also ran locally.
+
+Done (branch `claude/busy-archimedes-5ut3w9`):
+1. **M1.1a ticked** (3df7560, last session): settle/poke/compression PASS on the laptop.
+2. **M1.1b:** fork deleted (`src/physics/avbd/upstream/` and the dead `ragdollLimits.ts`). **You:** delete your local `tools/vendor/` (gitignored, 415 MB).
+3. **three-avbd pinned to exactly 0.3.0.** Read upstream source; findings in `tasks/weight-research-2026-11-02.md` §5:
+   - 0.4.0 is written up on GitHub but probably not on npm yet.
+   - 0.4's `setEnabled(false)` gives **no speedup**: dispatch stays at the slot high-water mark, the same trap as D-017's sleep.
+   - 0.3.0 fixed bodies skip graph colouring, which is what the freeze tier uses.
+4. **M1.1d freeze tier: code done, GPU verdict open.** Details and acceptance are in todo.md M1.1d. Gate flag `?freeze=1`. Defaults: speed 0.05 m/s, spin 0.5 rad/s, hold 2 s, age cap 30 s, all untuned.
+5. **M1.4 approach lighting (D-011):** approaching a primary (≤250 km, held to 350 km) lights its accomplices and arcs. A click still opens the card.
+
+**Next, needs you (GPU, visible tab):**
+- **M1.1c look pass:** `/src/dev/gate/index.html?yield=15…40`, judged under ink.
+- **M1.1d verdict:** `?auto=1` vs `?auto=1&freeze=1`, then compare `__gateReport.log` (msPerStep vs frozenRagdolls) and the verdicts.
+- **Earth bench:** do the approach radii feel right? (`__earth.approached()`.)
+
+**Next, cloud-doable:**
+- M1.1e design: heightfield rasterization of frozen records, plus angle-of-repose relaxation as pure functions with node tests.
+- M1.4 polygon/polyline extents (data path + tests; the look needs you).
+- The three-avbd 0.4 upgrade once it is on npm (needs CI plus a gate run).
 
 ## 2026-11-02 — physics resumed: run C says the joint-limit fix holds
 - Hygiene first: pushed, CI green again, three r187 (see todo watchlist).
