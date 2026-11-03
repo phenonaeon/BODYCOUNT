@@ -60,3 +60,6 @@ desktop.ini
 
 # frozen gate builds for regression runs
 /.gate-dist/
+
+# agent worktrees (Claude Code isolation)
+/.claude/worktrees/
