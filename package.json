@@ -12,6 +12,7 @@
     "lint": "eslint . --ext .ts",
     "format": "prettier --write \"src/**/*.{ts,html,css}\"",
     "validate-data": "node tools/data/validate.mjs",
+    "data:audit": "node tools/data/audit.mts --quiet",
     "gate:build": "vite build src/dev/gate --outDir ../../../.gate-dist --emptyOutDir",
     "earth:build": "node tools/earth/build-vectors.mjs",
     "earth:verify": "node tools/earth/verify.mts",

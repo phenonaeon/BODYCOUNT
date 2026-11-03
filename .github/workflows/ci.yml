@@ -26,6 +26,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Corpus audit (warnings are editorial; fails only on hard violations)
+        run: npm run data:audit
+
       - name: Earth bake + placement checks
         run: |
           npm run earth:verify

@@ -226,6 +226,20 @@
 
 - [ ] **M1 exit:** one unbroken Bhopal run, from orbital to tombstone to ground to pile to ring to orbital. 500 bodies, perf HUD numbers recorded, committed and tagged `m1-thread`.
 
+### Corpus audit (2026-11-03): editorial decisions needed before M2 journalism
+- `npm run data:audit` (in CI; fails only on hard violations; 101 warnings today). Full report with row numbers and **28 numbered decisions**: `tasks/corpus-audit-2026-11-03.md`.
+- **Headline claims don't match the rows:**
+  - 2024 rows sum to 27.9M/yr (19.6–36.1M), not the README's "36–48M".
+  - Era-table rows are off by >10% for 1600, 1800 and 1960–2024 (1960: 22.7M vs a printed 8–12M).
+  - "Exceeded WWII's average by ~1980" holds only from 1988–90 under the renderer's interpolation.
+  - Timeline note 4 is contradicted (2000 = 20.1M > WWII's worst year).
+- **Rows vs taxonomy mid:** 23 of 68 events miss by >20%. Worst: indigenous-americas ×4.0, Bhopal ×2.39, opioids ×2.29, Armenian genocide ×2.13, pesticides ×0.44, iatrogenic ×0.52.
+- **Double counting:** the ring/totals sum 1.82B with no dedup.
+  - british-india famines are counted twice (60M + 36.95M named).
+  - yemen-blockade ≡ yemen-war.
+  - wwii × sino-japanese war / hunger plan; heat waves × air pollution (§14 says folded in).
+- **Other:** polygons clockwise vs schema CCW; 3 polylines far shorter than their routes; 4 events without accomplices; parser warnings the docs promise don't exist.
+
 ### M2 — To standard (nothing ships below this)
 - [ ] Hero body model: ~2k tris, ~18 bones, palette zones. Replaces box proxies.
 - [ ] §14 rubric scoring on bodies, globe and ground.
