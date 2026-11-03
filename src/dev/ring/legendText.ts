@@ -32,9 +32,9 @@ export interface LegendText {
 const plural = (n: number, one: string, many: string): string =>
   `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
-/** formatArc's "34 km" / "850 m", with the unit spelled out. */
+/** formatArc's "34 km" / "850 m", with the unit spelled out. Decimals ("0.5 m") are spelled out too. */
 export function spokenArc(arcText: string): string {
-  const m = /^([\d,]+) (km|m)$/.exec(arcText);
+  const m = /^(\d[\d,]*(?:\.\d+)?) (km|m)$/.exec(arcText);
   if (!m) return arcText;
   const unit = m[2] === 'km' ? 'kilometre' : 'metre';
   return `${m[1]!} ${unit}${m[1] === '1' ? '' : 's'}`;

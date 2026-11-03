@@ -39,7 +39,9 @@ import {
   visitEvents,
   type RingLayout,
 } from '../../src/scenes/ring/ring.ts';
-import { buildLegend, COUNT_NOT_ESTABLISHED, formatCount, logPosition } from '../../src/scenes/ring/legend.ts';
+import { buildLegend, COUNT_NOT_ESTABLISHED, formatArc, formatCount, formatFill, logPosition } from '../../src/scenes/ring/legend.ts';
+import { inlinePlainText } from '../../src/data/inline.ts';
+import { legendText, spokenArc, spokenFill } from '../../src/dev/ring/legendText.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const corpus = parseCorpus(
@@ -400,6 +402,55 @@ console.log('-- legend');
   check(b.totalText === '20,000' && b.arcText === '34 km', 'Bhopal alone: 20,000 deaths, 34 km of ring');
   console.log(`info whole corpus: ${legend.headline}`);
 }
+// ---------------------------------------------------------------------------
+console.log('-- legend text (bench panel, src/dev/ring/legendText.ts)');
+{
+  check(spokenArc('34 km') === '34 kilometres' && spokenArc('1 km') === '1 kilometre' && spokenArc('3,087,394 km') === '3,087,394 kilometres' &&
+    spokenArc('850 m') === '850 metres' && spokenArc('1 m') === '1 metre' && spokenArc('0 m') === '0 metres',
+  'spokenArc spells out km and m, singular only for 1');
+  check(spokenArc('0.5 m') === '0.5 metres' && spokenArc('1.5 km') === '1.5 kilometres' && spokenArc('1.0 m') === '1.0 metres',
+    'spokenArc spells out decimals');
+  let arcsSpelled = true;
+  for (let n = 0; n <= 2e9; n = n < 10 ? n + 1 : Math.ceil(n * 1.31)) {
+    if (/\b(km|m)$/.test(spokenArc(formatArc(n)))) arcsSpelled = false;
+  }
+  check(arcsSpelled, 'every formatArc output from 0 to 2 billion bodies is spelled out');
+  check(spokenFill('<0.01% of one full ring') === 'less than 0.01% of one full ring' && spokenFill(formatFill(1e-9)) === 'less than 0.01% of one full ring',
+    'spokenFill spells out "<"');
+  check(spokenFill('0.08% of one full ring') === '0.08% of one full ring' && spokenFill('71 full rings') === '71 full rings',
+    'spokenFill leaves other fills alone');
+
+  const junk = /undefined|NaN|null|\*|`|<br>/;
+  // Symbols a reader reads badly, in the text the bench writes (event names are spoken as the corpus gives them).
+  const unspoken = /[<=·–]|\bkm\b|\d m\b/;
+  for (const k of [1, 10, 103]) {
+    const a = allocate(visitEvents(events, order.slice(0, k)));
+    for (const [unit, drawn] of [[1, true], [1000, true], [1e6, true], [1, false]] as const) {
+      const lg = buildLegend(a, layout, unit);
+      const tx = legendText(lg, drawn);
+      const lines = [tx.headline, tx.unit, tx.scale, ...tx.rows.map((r) => r.line), ...tx.unknown];
+      const tag = `visited ${k.toString()}, unit ${unit.toString()}${drawn ? '' : ', not drawn'}`;
+      check(lines.every((s) => s.visual.length > 0 && s.spoken.length > 0 && !junk.test(s.visual) && !junk.test(s.spoken)),
+        `${tag}: ${lines.length.toString()} lines, no undefined/NaN/null or inline markup in either twin`);
+      const own = (s: string, name: string): string => s.slice(name.length);
+      const generated = [tx.headline.spoken, tx.unit.spoken, tx.scale.spoken, ...tx.rows.map((r) => own(r.line.spoken, r.name))];
+      check(tx.rows.every((r) => r.line.visual.startsWith(`${r.name}: `) && r.line.spoken.startsWith(`${r.name}: `)) &&
+        generated.every((s) => !unspoken.test(s)), `${tag}: spoken twins read no "<", "=", "·", dash or unit abbreviation`);
+      // D-020: exact wording, listed by name, never in a row or a total.
+      check(tx.unknown.length === lg.unknown.length &&
+        tx.unknown.every((u, i) => u.visual === u.spoken && u.visual === `${inlinePlainText(lg.unknown[i]!.name)}: ${COUNT_NOT_ESTABLISHED}`) &&
+        !tx.rows.some((r) => lg.unknown.some((u) => inlinePlainText(u.name) === r.name)),
+      `${tag}: ${tx.unknown.length.toString()} unknown-count events read "<name>: ${COUNT_NOT_ESTABLISHED}", none in the ring rows`);
+      const rowSum = lg.rows.reduce((n, r) => n + r.count, 0);
+      check(rowSum === lg.total && tx.headline.visual.startsWith(`${formatCount(rowSum)} deaths in the ring`) &&
+        (lg.rows.at(-1)?.cumulative ?? 0) === rowSum, `${tag}: headline and running total are the counted rows' sum, unknowns add nothing`);
+      check(drawn ? tx.unit.visual.startsWith(lg.unitText) : tx.unit.visual === 'Figures not drawn: showing as number', `${tag}: unit line "${tx.unit.visual}"`);
+    }
+  }
+  const tAll = legendText(buildLegend(alloc, layout, 1e6));
+  console.log(`info spoken headline, whole corpus: ${tAll.headline.spoken}`);
+}
+
 {
   const u1 = figureUnit({ slotsInView: 1000, cap: 1, figureMetres: 1, lapsInView: 1 });
   const u2 = figureUnit({ slotsInView: 1001, cap: 1, figureMetres: 1, lapsInView: 1 });
