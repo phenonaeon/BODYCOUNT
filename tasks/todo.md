@@ -226,6 +226,16 @@
 
 - [ ] **M1 exit:** one unbroken Bhopal run, from orbital to tombstone to ground to pile to ring to orbital. 500 bodies, perf HUD numbers recorded, committed and tagged `m1-thread`.
 
+### Cloud harness (2026-11-03): benches run headless on SwiftShader WebGPU
+- `node tools/cloud/run-bench.mjs <bench> --query "..." [--cache <dir>]`. Docs, flags and outputs (result.json, console.log, final.png) in `tasks/cloud-harness.md`.
+  - Needs Chromium flags `--use-angle=swiftshader --enable-unsafe-swiftshader`, or the device is lost on the first canvas draw.
+  - CPU-only (4 cores): absolute ms are not GPU numbers, only relative ones mean anything. At 500 ragdolls the gate runs ~1.2–2 s/step, so cloud runs use the gate's new `?ragdolls=`/`?wave=` (also `?render=0`, `__gateBooted`, a snapshot on every phase change).
+- **First cloud results (100 + 20 ragdolls, not the 500 + 100 verdicts):**
+  - Freeze off: settle PASS at t=22.5, poke PASS, **compression FAIL** (maxSpeed 1.48 > 1). Recheck at full size on a GPU.
+  - Freeze on: all PASS, but compression is trivial (frozen bodies don't compress).
+  - Cost: ms/step 258–286 unfrozen vs a floor of ~80 with everything frozen (SwiftShader), so freezing does cut cost.
+  - Earth bench boots clean: 204 draws, 1.2M tris, 60 extents. At 960×540 from orbit the screen-constant stones crowd Asia; **look question for you**.
+
 ### Corpus audit (2026-11-03): editorial decisions needed before M2 journalism
 - `npm run data:audit` (in CI; fails only on hard violations; 101 warnings today). Full report with row numbers and **28 numbered decisions**: `tasks/corpus-audit-2026-11-03.md`.
 - **Headline claims don't match the rows:**

@@ -10,7 +10,8 @@
 // `?freeze=1` turns on the freeze tier (M1.1d): calm or old ragdolls are pinned
 // as fixed colliders and leave the iterative solve. `?freezeSpeed=`, `freezeSpin=`,
 // `freezeHold=`, `freezeAge=` override FREEZE_DEFAULTS (`freezeAge=Infinity`: no cap).
-// Every autorun snapshot carries GPU ms/step and the frozen count, so the log is
+// `?ragdolls=` / `?wave=` resize the protocol; `?render=0` skips drawing during
+// the autorun. Every autorun snapshot carries GPU ms/step and the frozen count, so the log is
 // the cost-vs-frozen curve.
 // `?shell=1` (implies freeze; M1.1e, UNVERIFIED on a GPU) takes frozen ragdolls out of
 // the solver entirely: active bodies collide with slab colliders over a heightfield of
@@ -37,8 +38,16 @@ const PAPER = 0xe9e2d0;
 /** Boxes per ragdoll: every part but the head sphere. */
 const BOXES_PER_RAGDOLL = BODIES_PER_RAGDOLL - 1;
 
-const GATE_RAGDOLLS = 500;
-const COMPRESSION_RAGDOLLS = 100;
+/** A positive integer URL parameter, clamped; the default when absent or bad. */
+const intParam = (key: string, fallback: number, max: number): number => {
+  const v = Number.parseInt(new URLSearchParams(location.search).get(key) ?? '', 10);
+  return Number.isFinite(v) && v > 0 ? Math.min(v, max) : fallback;
+};
+// `?ragdolls=` / `?wave=` shrink the protocol for slow devices (the cloud
+// SwiftShader harness runs 100 + 20). Verdicts at other sizes are not the
+// 500 + 100 gate's verdicts; record the size with any result.
+const GATE_RAGDOLLS = intParam('ragdolls', 500, 650);
+const COMPRESSION_RAGDOLLS = intParam('wave', 100, 150);
 const MAX_BODIES = 8192;
 /** Shell mode: active ragdolls draw in list order, so their ink IDs start past every ragdoll index. */
 const ACTIVE_INK_BASE = 1024;
@@ -131,6 +140,8 @@ declare global {
     __gate?: GateDriver;
     __gateReport?: GateReport;
     __gateBootError?: string;
+    /** Set once the first step's GPU validation check has finished. */
+    __gateBooted?: boolean;
   }
 }
 
@@ -625,11 +636,13 @@ async function main(): Promise<void> {
     window.__gateBootError = bootError.message;
     console.error('[GATE] GPU validation error on first step:', bootError.message);
   }
+  window.__gateBooted = true;
 
   if (params.get('auto') === '1') {
     const pump = new MessageChannel();
     const log: Snapshot[] = [];
     let steps = 0;
+    let loggedPhase: GatePhase = phase;
     let pokeIssued = false;
     let dropIssued = false;
     const finish = (timedOut: boolean): void => {
@@ -658,7 +671,10 @@ async function main(): Promise<void> {
       await sampleMetrics();
       updatePhase();
       renderHud();
-      if (steps % 300 === 0) log.push(snapshot());
+      if (steps % 300 === 0 || phase !== loggedPhase) {
+        log.push(snapshot());
+        loggedPhase = phase;
+      }
       if (phase === 'settled' && !pokeIssued) { pokeIssued = true; await poke(); }
       if (phase === 'poke-evaluated' && !dropIssued) { dropIssued = true; drop(); }
       pump.port2.postMessage(0);
@@ -668,6 +684,7 @@ async function main(): Promise<void> {
     console.info('[GATE] autorun engaged');
   }
 
+  const noRender = params.get('render') === '0';
   let lastTime = performance.now();
   let frame = 0;
   const animate = (): void => {
@@ -681,6 +698,9 @@ async function main(): Promise<void> {
       if (++frame % 30 === 0) void sampleMetrics().then(updatePhase);
     }
     renderHud();
+    // `?render=0`: no drawing while the autorun steps, so msPerStep is physics
+    // only. The finished pile is drawn once the report exists.
+    if (noRender && !window.__gateReport) return;
     if (ink) ink.render();
     else renderer.render(scene, camera);
   };
