@@ -5,6 +5,10 @@
 //   ?lon=&lat=&alt=(m)&tilt=(rad)  initial view (default: over Bhopal)
 //   ?view=final|edges|normal|depth|id  ink debug views (keys 1-5)
 // Drag pans, wheel zooms, right/shift-drag tilts, click a marker for its card.
+// Keyboard (M2): with the globe (canvas) or nothing focused, arrows pan and
+// +/- zoom; the Sites index opens any card. Journalism controls (content note,
+// Pause, Show as number, Exit) and reduced motion are wired in (src/ui).
+//   ?motion=auto|animated|still|number  initial presentation choice
 // window.__earth exposes the controller state and a goto() for scripted checks.
 
 import * as THREE from 'three';
@@ -12,6 +16,7 @@ import { WebGPURenderer } from 'three/webgpu';
 import { FloatingOrigin } from '../../camera/floatingOrigin.ts';
 import { geodeticToWorld } from '../../camera/geodesy.ts';
 import { GeodeticOrbitController, type OrbitState } from '../../camera/orbitController.ts';
+import { globeOwnsKey } from '../../camera/orbitKeys.ts';
 import { loadEarthData } from '../../data/earth/load.ts';
 import { createInkPipeline, type InkView } from '../../render/ink.ts';
 import { syncViewport } from '../../render/viewport.ts';
@@ -20,10 +25,16 @@ import { createAtmosphere } from '../../scenes/earth/atmosphere.ts';
 import { createGlobe } from '../../scenes/earth/globe.ts';
 import { createLineLayer, createSurfaceLines, lineMaterial, SURFACE_LINE_TOLERANCE, type LineLayer } from '../../scenes/earth/lines.ts';
 import { createMarkerLayer, projectMarkers } from '../../scenes/earth/markers.ts';
+import { tickMarkerClock, type MarkerClock } from '../../scenes/earth/markerMotion.ts';
 import { accompliceArcs, approachedEvent } from '../../scenes/earth/placement.ts';
 import { createExtentLayer, type ExtentLayer } from '../../scenes/earth/extentLayer.ts';
 import { buildExtents, type Extent } from '../../scenes/earth/extents.ts';
 import { loadCorpus } from '../../data/load.ts';
+import { cumulativeNumber, eventNumber } from '../../data/numberMode.ts';
+import { mountJournalismControls } from '../../ui/controls.ts';
+import { motionBudget, parsePresentationChoice, type PresentationChoice, type PresentationMode } from '../../ui/motion.ts';
+import { createNumberView } from '../../ui/numberView.ts';
+import { createSiteIndex } from '../../ui/siteIndex.ts';
 import { createSourceCard } from '../../ui/sourceCard.ts';
 
 declare global {
@@ -59,6 +70,24 @@ declare global {
       extents: { data: readonly Extent[]; stats: ExtentLayer['stats'] };
       events: ReturnType<typeof loadCorpus>['events'];
       frames: number;
+      /** Presentation (M2): in-app choice, OS reduced motion, effective mode, pause, what moves. */
+      presentation: () => {
+        choice: PresentationChoice;
+        prefersReducedMotion: boolean;
+        mode: PresentationMode;
+        paused: boolean;
+        markerMotion: boolean;
+        numberShown: boolean;
+      };
+      setPresentation: (choice: PresentationChoice) => void;
+      setPaused: (paused: boolean) => void;
+      /** Ids of events whose source card has been opened, in first-open order. */
+      visited: () => string[];
+      /** Whether the site index list is expanded. */
+      siteIndexOpen: () => boolean;
+      setSiteIndexOpen: (open: boolean) => void;
+      /** Applies a globe key (arrows, +/-) as if pressed with the globe focused; true if used. */
+      key: (key: string) => boolean;
     };
     __earthBootError?: string;
   }
@@ -66,6 +95,8 @@ declare global {
 
 // Sun from the upper left of the default view: a terminator across the Indian Ocean.
 const NO_CULL = { x: 0, y: 0, z: 0 };
+/** Exit returns to this altitude (m), straight down, over the current ground point. */
+const EXIT_ALTITUDE = 20_000_000;
 const SUN_DIRECTION = new THREE.Vector3(0.35, 0.45, 0.82).normalize();
 
 async function main(): Promise<void> {
@@ -130,6 +161,19 @@ async function main(): Promise<void> {
   console.info(`[EARTH] markers: ${markers.markers.length.toString()} (${events.length.toString()} events)`);
 
   const card = createSourceCard(document.body, () => select(null));
+  // Show as number / still mode (M2): the selected event and the visited ones.
+  // "Visited" = events whose card has been opened; revisits count once.
+  const numberView = createNumberView(document.body);
+  const visited = new Set<string>();
+  let budget = motionBudget('animated');
+  const refreshNumber = (): void => {
+    document.body.classList.toggle('earth-number-open', budget.showNumber);
+    if (!budget.showNumber) {
+      numberView.hide();
+      return;
+    }
+    numberView.show(clicked === null ? null : eventNumber(events[clicked]!), cumulativeNumber(events, visited));
+  };
   // What is lit: the clicked event, else the approached one (D-011: approaching a
   // primary lights all its accomplices; no card opens on approach).
   let clicked: number | null = null;
@@ -157,8 +201,14 @@ async function main(): Promise<void> {
     clicked = event;
     light(event ?? approached);
     if (event === null) card.hide();
-    else card.show(events[event]!);
+    else {
+      visited.add(events[event]!.id);
+      card.show(events[event]!);
+    }
+    refreshNumber();
   };
+  // Keyboard and screen-reader route to every card: the same select as a click.
+  const siteIndex = createSiteIndex(document.body, events, select);
 
   // Cluster counts: primaries that overlap on screen get one shared count label.
   const labels = document.createElement('div');
@@ -174,6 +224,37 @@ async function main(): Promise<void> {
     tilt: num('tilt', 0),
   });
 
+  // Content note + Pause / Show as number / Exit (M2, Q3). The mode follows the
+  // OS prefers-reduced-motion unless the viewer chooses (motion.ts). On the
+  // globe, Pause holds the marker clock; still and number stop pulse and quiver.
+  const markerClock: MarkerClock = { time: 0, last: null };
+  const controls = mountJournalismControls(document.body, {
+    onPauseChange: () => undefined, // the marker clock reads controls.state.paused
+    onExit: () => {
+      select(null);
+      siteIndex.setExpanded(false);
+      // A cut, not a flight: there are no camera flights in any mode here.
+      Object.assign(controller.state, { altitude: EXIT_ALTITUDE, tilt: 0 });
+    },
+    onPresentationChange: (mode) => {
+      budget = motionBudget(mode);
+      refreshNumber();
+    },
+    initialChoice: parsePresentationChoice(params.get('motion')),
+    exitLabel: 'Exit to orbit',
+  });
+
+  // The globe is a tab stop (SC 2.1.1); clicking it focuses it too. Its keys
+  // fire only with the globe or nothing focused (globeOwnsKey); buttons, the
+  // card and the site index keep their own keys. +, - and 1-5 are character
+  // keys (SC 2.1.4): whether "nothing focused" counts as active-on-focus is an
+  // audit question; narrowing to the canvas alone is one argument away.
+  const canvas = renderer.domElement;
+  canvas.tabIndex = 0;
+  canvas.setAttribute('role', 'application');
+  canvas.setAttribute('aria-roledescription', 'globe');
+  canvas.setAttribute('aria-label', "Globe. Arrow keys pan, plus and minus zoom. The Sites list opens each site's sources.");
+
   // Hero ink at planetary distances: full-strength lines at any range.
   const ink = createInkPipeline(renderer, scene, camera, {
     fullWidthDistance: 1e9,
@@ -185,6 +266,11 @@ async function main(): Promise<void> {
   if (initialView) ink.setView(initialView);
   const VIEWS: InkView[] = ['final', 'edges', 'normal', 'depth', 'id'];
   window.addEventListener('keydown', (e) => {
+    if (!globeOwnsKey(e, canvas, [document.body, document.documentElement])) return;
+    if (controller.key(e.key)) {
+      e.preventDefault();
+      return;
+    }
     const i = Number.parseInt(e.key, 10) - 1;
     if (VIEWS[i]) ink.setView(VIEWS[i]);
   });
@@ -205,7 +291,9 @@ async function main(): Promise<void> {
     globe.update(cullEye);
     approached = approachedEvent(markers.markers, [origin.eye.x, origin.eye.y, origin.eye.z], approached);
     light(clicked ?? approached);
-    markers.update(camera, origin.eye, renderer.domElement.height, performance.now() / 1000);
+    // Pause holds the clock; reduced motion stops pulse and quiver (static mark for D-020 stones).
+    const markerTime = tickMarkerClock(markerClock, performance.now() / 1000, budget.markerMotion && !controls.state.paused);
+    markers.update(camera, origin.eye, renderer.domElement.height, markerTime, budget.markerMotion);
     renderer.info.autoReset = false;
     renderer.info.reset();
     ink.render();
@@ -300,6 +388,20 @@ async function main(): Promise<void> {
     extents: { data: extentData, stats: extents.stats },
     events,
     frames: 0,
+    presentation: () => ({
+      choice: controls.state.choice,
+      prefersReducedMotion: controls.state.prefersReducedMotion,
+      mode: controls.state.mode,
+      paused: controls.state.paused,
+      markerMotion: budget.markerMotion,
+      numberShown: !numberView.element.hidden,
+    }),
+    setPresentation: (choice) => controls.setChoice(choice),
+    setPaused: (paused) => controls.setPaused(paused),
+    visited: () => [...visited],
+    siteIndexOpen: () => siteIndex.expanded,
+    setSiteIndexOpen: (open) => siteIndex.setExpanded(open),
+    key: (key) => controller.key(key),
   };
   const device = (renderer.backend as unknown as { device: GPUDevice }).device;
 
@@ -317,9 +419,11 @@ async function main(): Promise<void> {
     const s = controller.state;
     const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
     const p95 = [...frameTimes].sort((a, b) => a - b)[Math.floor(frameTimes.length * 0.95)] ?? 0;
+    const motion = `${controls.state.mode}${controls.state.paused ? ', paused' : ''}`;
     hud.textContent = `earth bench  lon ${s.lon.toFixed(3)}  lat ${s.lat.toFixed(3)}  alt ${fmtAlt(s.altitude)}  tilt ${s.tilt.toFixed(2)}\n` +
-      `${avg.toFixed(1)} ms avg  ${p95.toFixed(1)} ms p95  draws ${lastStats.drawCalls.toString()}  tris ${(lastStats.triangles / 1000).toFixed(0)}k\n` +
-      'drag pan · wheel zoom · shift-drag tilt · click a stone · 1-5 views';
+      `${avg.toFixed(1)} ms avg  ${p95.toFixed(1)} ms p95  draws ${lastStats.drawCalls.toString()}  tris ${(lastStats.triangles / 1000).toFixed(0)}k  motion ${motion}\n` +
+      'drag pan · wheel zoom · shift-drag tilt · click a stone · 1-5 views\n' +
+      'keys (globe or nothing focused): arrows pan · +/- zoom · Sites list opens any card';
     window.__earth!.frames++;
   };
   frame();

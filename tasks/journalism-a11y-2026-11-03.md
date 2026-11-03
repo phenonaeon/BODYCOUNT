@@ -50,6 +50,21 @@ The parts of the M2 **Journalism surface** (Q3) and **Accessibility to WCAG 2.2 
    - `number` → `createNumberView` with `eventNumber(e)` and `cumulativeNumber(events, visitedIds)`.
 3. Methodology route: mount `renderMethodology(..., { corrections: loadCorrections(), events })` on its own page. No router exists yet.
 
+## Earth bench wiring (done 2026-11-03, unverified in a browser)
+- `src/dev/earth/main.ts` mounts the content note and controls (Pause, Show as number, "Exit to orbit"), the site index, and the number view. `?motion=auto|animated|still|number` sets the initial choice.
+- **Site index:** a pick calls the bench's own `select`, the same path as a click. It opens the card, lights the event and its accomplices, and adds the event to `visited`.
+- **Number view:** shown whenever `motionBudget(mode).showNumber` is true (still and number modes). It holds the selected event plus the cumulative figures over `visited`, the events whose card was opened. While it shows, the card yields height to it.
+- **Reduced motion:** `src/scenes/earth/markerMotion.ts` is pure and node-tested in `earth:markers`.
+  - `markerPose(hz, phase, time, motion)`: with motion off, counted stones stand at rest, and uncounted (D-020) stones hold a static roll, `STILL_UNCOUNTED_TILT` = 0.1 rad.
+  - **That mark is provisional,** pending ruling 14 below.
+  - `markers.update(..., time, motion)`. Pause holds the marker clock (`tickMarkerClock`).
+- **Keyboard globe camera:** `src/camera/orbitKeys.ts` is pure and node-tested in `ui:journalism`.
+  - Arrows pan 10 % of the visible ground span per press, capped at 10°, following the heading.
+  - `+`/`=` and `-`/`_` zoom by 1.25× per press, within the controller's altitude range.
+  - `GeodeticOrbitController.key(key)` applies one press.
+  - The canvas is a tab stop (`role="application"`, labelled). Keys fire only when the globe or nothing has focus (`globeOwnsKey`), and never with Ctrl, Meta or Alt held. The 1-5 view keys use the same guard.
+- **Debug hooks on `window.__earth`:** `presentation()`, `setPresentation()`, `setPaused()`, `visited()`, `siteIndexOpen()`, `setSiteIndexOpen()`, `key()`.
+
 ## WCAG 2.2 AA criteria addressed
 - **1.1.1** Non-text Content: a text equivalent for every site (canvas content).
 - **1.3.1** Info and Relationships: headings, lists, dialog labelling, table headers. Ranges have spoken twins.
@@ -70,10 +85,10 @@ The parts of the M2 **Journalism surface** (Q3) and **Accessibility to WCAG 2.2 
 - Beyond AA: `prefers-reduced-motion` is honoured (SC 2.3.3 is AAA).
 
 ## Remains
-- Wiring into scenes (above). Nothing here touches `src/scenes` or `src/dev`.
+- Wiring into the witness and ring scenes (above). The earth bench is wired (section above).
 - **Unverified:** browser behaviour of the DOM modules, screen-reader passes (NVDA, JAWS, VoiceOver), and ESLint.
 - **2.4.11** Focus Not Obscured: scenes must keep the control bar and card uncovered. Check this once wired.
-- **Globe keyboard camera:** the camera controller has no keyboard input yet.
+- **Globe keyboard camera:** built (section above). Tilt and heading have no keys yet. +, - and 1-5 are character keys that fire when nothing has focus, which is open for the SC 2.1.4 audit.
 - **Mobile quality presets** are not started.
 - **Source-card fields from the design spec are not in the corpus:** access date, causal chain, permalink. Source handles are slugs until `BODYCOUNT-sources.md` (Phase 2).
 - **Q1 individual-life opener:** there is no schema field for it yet.

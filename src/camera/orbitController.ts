@@ -2,12 +2,16 @@
 // plus a tilt from nadir, all in doubles, so it never loses precision at
 // either end. It writes the floating origin's eye and the camera's rotation.
 // Drag pans the ground point (rate scales with altitude), wheel zooms
-// exponentially, and right-drag or shift-drag tilts toward the horizon. The
-// `GlobeControls` spike (todo M1.3) is measured against this.
+// exponentially, and right-drag or shift-drag tilts toward the horizon.
+// Keyboard (M2 accessibility): `key()` applies arrow pans and +/- zoom through
+// the pure rules in orbitKeys.ts; the page decides when the globe owns a key
+// (`globeOwnsKey`). The `GlobeControls` spike (todo M1.3) is measured against
+// this.
 
 import { Matrix4, Vector3, type PerspectiveCamera } from 'three';
 import { enuBasis, geodeticToWorld, WGS84_A } from './geodesy.ts';
 import type { FloatingOrigin } from './floatingOrigin.ts';
+import { applyOrbitKey, ORBIT_MAX_ALT, ORBIT_MIN_ALT, orbitKeyAction } from './orbitKeys.ts';
 
 export interface OrbitState {
   lon: number;
@@ -20,8 +24,8 @@ export interface OrbitState {
   heading: number;
 }
 
-const MIN_ALT = 50;
-const MAX_ALT = 60_000_000;
+const MIN_ALT = ORBIT_MIN_ALT;
+const MAX_ALT = ORBIT_MAX_ALT;
 const MAX_TILT = Math.PI / 2 - 0.02;
 
 export class GeodeticOrbitController {
@@ -73,6 +77,17 @@ export class GeodeticOrbitController {
       const factor = Math.exp(e.deltaY * 0.0015);
       this.state.altitude = Math.min(MAX_ALT, Math.max(MIN_ALT, this.state.altitude * factor));
     }, { passive: false });
+  }
+
+  /**
+   * Applies one key press (KeyboardEvent.key): arrows pan, + and - zoom.
+   * Returns true when the key was used, so the caller can preventDefault.
+   */
+  key(key: string): boolean {
+    const action = orbitKeyAction(key);
+    if (!action) return false;
+    Object.assign(this.state, applyOrbitKey(this.state, action, this.camera.fov));
+    return true;
   }
 
   /** Writes eye + camera rotation, then applies the floating origin. */

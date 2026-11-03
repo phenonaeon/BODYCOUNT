@@ -16,6 +16,8 @@ import { dualText, el, ensureUiStyles, uid } from './dom.ts';
 
 export interface SiteIndex {
   readonly element: HTMLElement;
+  /** Whether the list is shown. */
+  readonly expanded: boolean;
   setExpanded: (open: boolean) => void;
   destroy: () => void;
 }
@@ -80,5 +82,12 @@ export function createSiteIndex(
 
   nav.append(toggle, groups);
   parent.appendChild(nav);
-  return { element: nav, setExpanded, destroy: () => nav.remove() };
+  return {
+    element: nav,
+    get expanded() {
+      return expanded;
+    },
+    setExpanded,
+    destroy: () => nav.remove(),
+  };
 }

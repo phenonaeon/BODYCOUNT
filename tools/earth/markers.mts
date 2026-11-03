@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { geodeticToWorld, worldToGeodetic } from '../../src/camera/geodesy.ts';
 import { parseCorpus } from '../../src/data/parse.ts';
+import { markerPose, PULSE_GAIN, QUIVER, STILL_UNCOUNTED_TILT, tickMarkerClock } from '../../src/scenes/earth/markerMotion.ts';
 import { APPROACH_ENTER_M, APPROACH_EXIT_M, accompliceArcs, approachedEvent, eventCount, placeMarkers, pulseHz } from '../../src/scenes/earth/placement.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -64,6 +65,54 @@ check(pulseHz(null) === 0, 'an event without a count has no beat (it quivers, D-
 check(pulseHz(1e3) < pulseHz(1e6) && pulseHz(1e6) < pulseHz(1e8), 'pulse rises with count');
 const noCount = events.filter((e) => eventCount(e) === null).map((e) => e.id);
 console.log(`info ${noCount.length} events without a count (quiver): ${noCount.join(', ')}`);
+
+// Motion switch (M2 reduced motion, D-020): pulse and quiver with motion on;
+// nothing moves with it off, and uncounted stones hold a static mark.
+{
+  const times = Array.from({ length: 400 }, (_, i) => i * 0.0173);
+  const counted = events.map((e) => pulseHz(eventCount(e))).filter((f) => f > 0);
+  const phases = events.map((_, i) => (i * 0.618034) % 1);
+  let pulseOk = true;
+  let stillCountedOk = true;
+  let quiverMax = 0;
+  const quiverDistinct = new Set<number>();
+  let stillUncountedOk = true;
+  for (const [i, f] of counted.entries()) {
+    const ph = phases[i]!;
+    // Just after a beat onset, where (t·f + ph) % 1 = 0.001: the stone is at its peak.
+    const peak = markerPose(f, ph, (1.001 - ph) / f, true);
+    if (Math.abs(peak.scale - (1 + PULSE_GAIN)) > 0.002 || peak.roll !== 0) pulseOk = false;
+    for (const t of times) {
+      const p = markerPose(f, ph, t, true);
+      if (p.scale < 1 || p.scale > 1 + PULSE_GAIN + 1e-12 || p.roll !== 0) pulseOk = false;
+      const s = markerPose(f, ph, t, false);
+      if (s.scale !== 1 || s.roll !== 0) stillCountedOk = false;
+    }
+  }
+  for (const ph of phases.slice(0, 14)) {
+    for (const t of times) {
+      const q = markerPose(0, ph, t, true);
+      if (q.scale !== 1) pulseOk = false;
+      quiverMax = Math.max(quiverMax, Math.abs(q.roll));
+      quiverDistinct.add(Math.round(q.roll * 1e6));
+      const s = markerPose(0, ph, t, false);
+      if (s.scale !== 1 || s.roll !== STILL_UNCOUNTED_TILT) stillUncountedOk = false;
+    }
+  }
+  check(pulseOk, `motion on: counted stones beat to ${(1 + PULSE_GAIN).toFixed(2)}× with no roll`);
+  check(quiverMax > 0.5 * QUIVER && quiverMax <= QUIVER && quiverDistinct.size > 100, `motion on: uncounted stones quiver (peak ${quiverMax.toFixed(3)} rad <= ${QUIVER.toString()})`);
+  check(stillCountedOk, 'motion off: counted stones stand still (scale 1, no roll)');
+  check(stillUncountedOk && STILL_UNCOUNTED_TILT !== 0, `motion off: uncounted stones hold a static mark (roll ${STILL_UNCOUNTED_TILT.toString()} rad, provisional)`);
+  check(STILL_UNCOUNTED_TILT > QUIVER, 'the static mark exceeds the quiver peak (reads as set, not as a frozen tremor)');
+  const out = { scale: 9, roll: 9 };
+  check(markerPose(0.5, 0.25, 3, false, out) === out && out.scale === 1 && out.roll === 0, 'markerPose writes into out (no per-frame allocation)');
+  const clock = { time: 0, last: null as number | null };
+  tickMarkerClock(clock, 10, true);
+  tickMarkerClock(clock, 11.5, true);
+  const held = tickMarkerClock(clock, 20, false);
+  const resumed = tickMarkerClock(clock, 20.25, true);
+  check(held === 1.5 && resumed === 1.75, 'marker clock holds while paused or still, resumes without a jump');
+}
 
 // Approach lighting (D-011): nearest primary inside the enter radius; held to the exit radius.
 {

@@ -9,6 +9,9 @@
 //   metres.
 // - Pulse rate encodes magnitude on a log scale. Size does not, so the source
 //   card carries the honest number.
+// - Pulse, quiver and the reduced-motion switch are pure (markerMotion.ts):
+//   with motion off nothing moves, and uncounted stones (D-020) take a static
+//   mark instead of the quiver (provisional, pending a user ruling).
 
 import {
   BoxGeometry,
@@ -28,6 +31,7 @@ import { instanceIndex } from 'three/tsl';
 import type { EventRecord } from '../../data/parse.ts';
 import { setInkId } from '../../render/ink.ts';
 import { createToonMaterial, createToonRamp } from '../../render/toon.ts';
+import { markerPose } from './markerMotion.ts';
 import { eventCount, MARKER_KINDS, placeMarkers, pulseHz, type Marker, type MarkerKind } from './placement.ts';
 
 export const MARKER_PALETTE: Record<MarkerKind, number> = {
@@ -47,8 +51,6 @@ const SCREEN_HEIGHT: Record<MarkerKind, number> = { primary: 34, state: 24, corp
 const MARKER_BANDS: readonly number[] = [0.62, 0.62, 0.86, 1.0];
 /** How far a stone's face turns from the horizon toward the camera (0 upright, 1 full billboard). */
 const LEAN = 0.7;
-/** Peak quiver angle (rad) about the face normal for events with no count (D-020). */
-const QUIVER = 0.06;
 const AXIS_Z = new Vector3(0, 0, 1);
 /** Smallest world height (m): a real headstone, once the camera is close. */
 const MIN_HEIGHT: Record<MarkerKind, number> = { primary: 1.2, state: 1.0, corp: 1.0, harm: 0.6 };
@@ -85,8 +87,12 @@ export interface MarkerLayer {
   readonly markers: readonly Marker[];
   /** Add to the main scene root (not the floating-origin world: instances are eye-relative). */
   readonly meshes: readonly InstancedMesh[];
-  /** Per frame. `time` in seconds; `eye` in world metres. */
-  update: (camera: PerspectiveCamera, eye: Vector3, viewportHeight: number, time: number) => void;
+  /**
+   * Per frame. `time` in seconds; `eye` in world metres. `motion` is the motion
+   * budget's `markerMotion` (default true): false stops pulse and quiver, and
+   * uncounted stones show their static mark instead (markerMotion.ts).
+   */
+  update: (camera: PerspectiveCamera, eye: Vector3, viewportHeight: number, time: number, motion?: boolean) => void;
   /** Lights one event's markers (null clears). */
   select: (event: number | null) => void;
   readonly selected: number | null;
@@ -130,6 +136,7 @@ export function createMarkerLayer(events: readonly EventRecord[]): MarkerLayer {
   let selected: number | null = null;
   const lit = new Color(1.7, 1.7, 1.7);
   const normal = new Color(1, 1, 1);
+  const pose = { scale: 1, roll: 0 };
 
   return {
     markers,
@@ -144,7 +151,7 @@ export function createMarkerLayer(events: readonly EventRecord[]): MarkerLayer {
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       }
     },
-    update: (camera, eye, viewportHeight, time) => {
+    update: (camera, eye, viewportHeight, time, motion = true) => {
       const pxToWorld = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, viewportHeight);
       for (const { kind, mesh, list } of meshes) {
         for (let i = 0; i < list.length; i++) {
@@ -160,9 +167,8 @@ export function createMarkerLayer(events: readonly EventRecord[]): MarkerLayer {
           }
           const distance = pos.length();
           const height = Math.max(MIN_HEIGHT[kind], SCREEN_HEIGHT[kind] * distance * pxToWorld);
-          const f = hz[m.event]!;
-          const beat = f > 0 ? Math.exp(-((time * f + phase[m.event]!) % 1) * 6) : 0;
-          const s = height * (1 + 0.14 * beat);
+          markerPose(hz[m.event]!, phase[m.event]!, time, motion, pose);
+          const s = height * pose.scale;
           // Stand on the surface, turn toward the camera about the local up, then
           // lean back toward a steep camera so the silhouette reads from above (an
           // upright slab seen from orbit is just a bar). From near the ground the
@@ -174,14 +180,9 @@ export function createMarkerLayer(events: readonly EventRecord[]): MarkerLayer {
           standUp.crossVectors(fwd, right);
           basis.makeBasis(right, standUp, fwd);
           q.setFromRotationMatrix(basis);
-          if (f === 0) {
-            // D-020: no established count, so the stone quivers. The tremor is
-            // irregular (incommensurate frequencies, per-event offsets), so it never
-            // settles into a rhythm that could be read as a rate.
-            const o = phase[m.event]! * 40;
-            const angle = QUIVER * (0.55 * Math.sin(time * 23.1 + o) + 0.3 * Math.sin(time * 37.9 + 1.7 * o) + 0.15 * Math.sin(time * 61.3 + 2.9 * o));
-            q.multiply(tremor.setFromAxisAngle(AXIS_Z, angle));
-          }
+          // D-020: no established count, so the stone quivers (or, with motion
+          // off, holds its static mark). Counted stones have no roll.
+          if (pose.roll !== 0) q.multiply(tremor.setFromAxisAngle(AXIS_Z, pose.roll));
           scl.set(s, s, s);
           m4.compose(pos, q, scl);
           mesh.setMatrixAt(i, m4);

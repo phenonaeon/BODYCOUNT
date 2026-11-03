@@ -1,13 +1,26 @@
 // Journalism + accessibility data layer test (M2), run on the real corpus.
 // Covers the pure modules: counts, inline markup, text equivalents, "show as
 // number" figures, corrections validation, methodology quotes, presentation
-// (reduced-motion) resolution. The DOM modules (src/ui/*.ts except motion.ts)
+// (reduced-motion) resolution, and the globe's keyboard rules (orbitKeys.ts).
+// The DOM modules (src/ui/*.ts except motion.ts)
 // need a browser and are not exercised here.
 // Usage: npm run ui:journalism
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  applyOrbitKey,
+  globeOwnsKey,
+  KEY_PAN_FRACTION,
+  KEY_PAN_MAX_DEG,
+  KEY_ZOOM_FACTOR,
+  keyPanDegrees,
+  ORBIT_MAX_ALT,
+  ORBIT_MIN_ALT,
+  orbitKeyAction,
+} from '../../src/camera/orbitKeys.ts';
+import { WGS84_A } from '../../src/camera/geodesy.ts';
 import { COUNT_NOT_ESTABLISHED, countFigures, formatInt, spokenCount, visualCount, yearsText } from '../../src/data/counts.ts';
 import { CORRECTION_HEADER, isIsoDate, parseCorrections } from '../../src/data/corrections.ts';
 import { inlinePlainText, parseInline } from '../../src/data/inline.ts';
@@ -204,6 +217,53 @@ check(!still.simulate && !still.markerMotion && !still.cameraFlights && still.dr
 check(!num.simulate && !num.markerMotion && !num.drawBodies && num.showNumber, 'number: count only');
 check(motionBudget('animated').markerMotion && !motionBudget('animated').showNumber, 'animated: full motion');
 check(toggleNumber('auto') === 'number' && toggleNumber('number') === 'auto' && toggleNumber('still') === 'number', 'show-as-number toggle');
+
+// --- globe keyboard camera (SC 2.1.1) --------------------------------------
+{
+  const FOV = 45;
+  const near = (a: number, b: number, eps = 1e-9): boolean => Math.abs(a - b) <= eps * Math.max(1, Math.abs(a), Math.abs(b));
+  // A press pans a fixed share of the visible ground span, so it scales with altitude.
+  const span = (alt: number): number => 2 * alt * Math.tan((FOV * Math.PI) / 360);
+  const asMetres = (deg: number): number => (deg * Math.PI * WGS84_A) / 180;
+  check([1_000, 10_000, 250_000].every((alt) => near(asMetres(keyPanDegrees(alt, FOV)), KEY_PAN_FRACTION * span(alt))), `pan step = ${KEY_PAN_FRACTION.toString()} of the visible ground span (1 km: ${asMetres(keyPanDegrees(1_000, FOV)).toFixed(0)} m per press)`);
+  check(near(keyPanDegrees(2_000, FOV), 2 * keyPanDegrees(1_000, FOV)), 'pan step is proportional to altitude');
+  check(keyPanDegrees(20_000_000, FOV) === KEY_PAN_MAX_DEG && keyPanDegrees(ORBIT_MAX_ALT, FOV) === KEY_PAN_MAX_DEG, `pan step capped at ${KEY_PAN_MAX_DEG.toString()}° from orbit`);
+  const view = { lon: 77.41, lat: 23.26, altitude: 100_000, heading: 0 };
+  const press = (key: string, v = view): ReturnType<typeof applyOrbitKey> => {
+    const a = orbitKeyAction(key);
+    if (!a) throw new Error(`no action for ${key}`);
+    return applyOrbitKey(v, a, FOV);
+  };
+  const step = keyPanDegrees(view.altitude, FOV);
+  const up = press('ArrowUp');
+  const right = press('ArrowRight');
+  check(near(up.lat, view.lat + step) && up.lon === view.lon && up.altitude === view.altitude, 'heading 0: ArrowUp pans north by one step');
+  check(press('ArrowDown').lat < view.lat && press('ArrowLeft').lon < view.lon, 'ArrowDown pans south, ArrowLeft west');
+  check(near(right.lon, view.lon + step / Math.cos((view.lat * Math.PI) / 180)) && right.lat === view.lat, 'heading 0: ArrowRight pans east, widened by 1/cos(lat)');
+  const turned = press('ArrowUp', { ...view, heading: Math.PI / 2 });
+  check(near(turned.lon, right.lon) && near(turned.lat, view.lat, 1e-12), 'heading 90°: ArrowUp pans east (follows the screen)');
+  check(near(press('+').altitude, view.altitude / KEY_ZOOM_FACTOR) && near(press('-').altitude, view.altitude * KEY_ZOOM_FACTOR), `+/- zoom by ${KEY_ZOOM_FACTOR.toString()}× per press`);
+  check(near(press('=').altitude, press('+').altitude) && near(press('_').altitude, press('-').altitude), "'=' and '_' zoom too (unshifted + and shifted -)");
+  check(press('+', { ...view, altitude: ORBIT_MIN_ALT }).altitude === ORBIT_MIN_ALT && press('-', { ...view, altitude: ORBIT_MAX_ALT }).altitude === ORBIT_MAX_ALT, 'zoom is clamped to the controller range');
+  const pole = press('ArrowUp', { ...view, lat: 89.85, altitude: 5_000_000 });
+  check(pole.lat === 89.9, 'lat clamps short of the pole');
+  const wrapped = press('ArrowRight', { ...view, lon: 179.99, lat: 0 });
+  const wrappedW = press('ArrowLeft', { ...view, lon: -179.99, lat: 0 });
+  check(wrapped.lon >= -180 && wrapped.lon < -170 && wrappedW.lon <= 180 && wrappedW.lon > 170, 'lon wraps across the antimeridian both ways');
+  check(['a', 'Enter', ' ', 'Tab', 'Escape', '1', 'PageUp'].every((k) => orbitKeyAction(k) === null), 'other keys (letters, Enter, Space, Tab, Escape, digits) are not taken');
+
+  const globe = { name: 'canvas' };
+  const body = { name: 'body' };
+  const html = { name: 'html' };
+  const ev = (target: unknown, extra: Partial<Parameters<typeof globeOwnsKey>[0]> = {}): Parameters<typeof globeOwnsKey>[0] => ({
+    target, ctrlKey: false, metaKey: false, altKey: false, isComposing: false, defaultPrevented: false, ...extra,
+  });
+  const owns = (e: Parameters<typeof globeOwnsKey>[0]): boolean => globeOwnsKey(e, globe, [body, html]);
+  check(owns(ev(globe)) && owns(ev(body)) && owns(ev(html)), 'the globe owns keys when it or nothing has focus');
+  check(!owns(ev({ name: 'button' })) && !owns(ev({ name: 'source-card heading' })) && !owns(ev({ name: 'input' })), 'a focused control, card or field keeps its keys');
+  check(!owns(ev(globe, { ctrlKey: true })) && !owns(ev(globe, { metaKey: true })) && !owns(ev(globe, { altKey: true })), 'modified presses are never taken (Ctrl/Cmd and +/- is browser zoom)');
+  check(!owns(ev(globe, { isComposing: true })) && !owns(ev(globe, { defaultPrevented: true })), 'IME composition and handled events are left alone');
+}
 
 if (failures > 0) {
   console.log(`${failures.toString()} failure(s)`);
