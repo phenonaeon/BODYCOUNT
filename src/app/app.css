@@ -1,0 +1,72 @@
+/* BODYCOUNT app overlay (M1 thread). Gray-box layout, after the earth bench:
+   source card top-right, number view bottom-right, journalism controls and
+   content note bottom-left (ui/controls.ts; nothing may cover them, SC 2.4.11),
+   phase line and site index top-left, site panel top-centre, ring legend
+   right (under the card when one is open), perf HUD bottom-centre. */
+
+#boot-status { top: 12px; bottom: auto; left: 12px; }
+#perf-hud { top: auto; bottom: 12px; right: auto; left: 50%; transform: translateX(-50%); }
+
+canvas:focus-visible { outline: 3px solid #e0473c; outline-offset: -3px; }
+
+.source-card {
+  position: fixed; top: 12px; right: 12px; z-index: 20; width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - 24px); overflow: auto; padding: 14px 16px; box-sizing: border-box;
+  background: #e9e2d0; color: #141414; border: 2px solid #0b0b0e; font: 13px/1.45 ui-monospace, monospace;
+}
+.source-card h2 { margin: 0 64px 6px 0; font-size: 16px; }
+.source-card h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+.source-card ul { margin: 0; padding-left: 18px; }
+.source-card p { margin: 4px 0; }
+.source-card-count { font-size: 15px; font-weight: bold; }
+.source-card-meta, .source-card-sources { color: #444; }
+.source-card-close { position: absolute; top: 10px; right: 10px; font: inherit; background: none; border: 1px solid #0b0b0e; cursor: pointer; }
+
+.bc-site-index {
+  position: fixed; top: 52px; left: 12px; z-index: 18; width: min(320px, calc(100vw - 24px));
+  color: #e8e3d6; font: 12px/1.4 ui-monospace, monospace;
+}
+.bc-site-index > button {
+  font: inherit; color: inherit; background: rgba(10, 10, 14, 0.85); border: 1px solid #e8e3d6; padding: 4px 10px; cursor: pointer;
+}
+.bc-site-index > ul {
+  list-style: none; margin: 4px 0 0; padding: 4px 8px 8px; max-height: max(120px, calc(100vh - 300px)); overflow: auto;
+  background: rgba(10, 10, 14, 0.92); border: 1px solid #3a3a42;
+}
+.bc-site-index h3 { margin: 8px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #b9b2a4; }
+.bc-site-index ul ul { list-style: none; margin: 0; padding: 0; }
+.bc-site-index li button {
+  display: block; width: 100%; padding: 3px 4px; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer;
+}
+.bc-site-index li button:hover { background: #26262c; }
+
+.bc-number {
+  position: fixed; right: 12px; bottom: 12px; z-index: 25; width: min(360px, calc(100vw - 32px)); max-height: 40vh; overflow: auto;
+  box-sizing: border-box; padding: 10px 14px; background: #0b0b0e; color: #e9e2d0; border: 2px solid #e9e2d0;
+  font: 13px/1.45 ui-monospace, monospace;
+}
+.bc-number h2 { margin: 0 0 6px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; }
+.bc-number h3 { margin: 8px 0 2px; font-size: 13px; }
+.bc-number p { margin: 2px 0; }
+.bc-number ul { margin: 0; padding-left: 18px; }
+.bc-number-headline { font-size: 15px; font-weight: bold; }
+body.app-number-open .source-card { max-height: calc(60vh - 36px); }
+
+.app-site {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 16; max-width: min(520px, calc(100vw - 32px));
+  padding: 8px 14px; background: rgba(10, 10, 14, 0.82); color: #e8e3d6; border: 1px solid #3a3a42;
+  font: 12px/1.5 ui-monospace, monospace; text-align: center; pointer-events: none;
+}
+.app-site h2 { margin: 0 0 2px; font-size: 14px; }
+.app-site p { margin: 0; }
+.app-site p:nth-of-type(2) { color: #ffd9a8; font-weight: bold; } /* the disclosed scale: "1 body = 41 deaths" */
+
+.app-ring-legend {
+  position: fixed; top: 12px; right: 12px; z-index: 15; width: min(340px, calc(100vw - 32px)); max-height: 45vh; overflow: auto;
+  box-sizing: border-box; padding: 10px 14px; background: rgba(10, 10, 14, 0.85); color: #e8e3d6; border: 1px solid #3a3a42;
+  font: 12px/1.45 ui-monospace, monospace;
+}
+.app-ring-legend h2 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; }
+.app-ring-legend h3 { margin: 8px 0 2px; font-size: 12px; }
+.app-ring-legend p { margin: 2px 0; }
+.app-ring-legend ol, .app-ring-legend ul { margin: 0; padding-left: 18px; }

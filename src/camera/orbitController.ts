@@ -30,6 +30,14 @@ const MAX_TILT = Math.PI / 2 - 0.02;
 
 export class GeodeticOrbitController {
   readonly state: OrbitState;
+  /**
+   * User input (drag, wheel, keys) moves the state only while enabled. The app
+   * turns it off while a camera flight or the ground view owns the state
+   * (src/app/app.ts); `update()` runs either way.
+   */
+  enabled = true;
+  /** Floor of the near plane (m). The app lowers it to the ground view's 0.25 m (camera/descent.ts clipPlanes). */
+  minNear = 0.5;
   private readonly basis = new Matrix4();
 
   constructor(
@@ -52,7 +60,7 @@ export class GeodeticOrbitController {
       last = null;
     });
     dom.addEventListener('pointermove', (e) => {
-      if (!last) return;
+      if (!last || !this.enabled) return;
       const dx = e.clientX - last.x;
       const dy = e.clientY - last.y;
       last = { x: e.clientX, y: e.clientY };
@@ -74,6 +82,7 @@ export class GeodeticOrbitController {
     });
     dom.addEventListener('wheel', (e) => {
       e.preventDefault();
+      if (!this.enabled) return;
       const factor = Math.exp(e.deltaY * 0.0015);
       this.state.altitude = Math.min(MAX_ALT, Math.max(MIN_ALT, this.state.altitude * factor));
     }, { passive: false });
@@ -85,7 +94,7 @@ export class GeodeticOrbitController {
    */
   key(key: string): boolean {
     const action = orbitKeyAction(key);
-    if (!action) return false;
+    if (!action || !this.enabled) return false;
     Object.assign(this.state, applyOrbitKey(this.state, action, this.camera.fov));
     return true;
   }
@@ -111,7 +120,7 @@ export class GeodeticOrbitController {
     this.origin.apply(this.camera);
 
     // Depth range follows altitude; reversed-Z keeps far-plane precision cheap.
-    const near = Math.max(0.5, s.altitude * 0.01);
+    const near = Math.max(this.minNear, s.altitude * 0.01);
     const far = s.altitude + 2.2 * WGS84_A;
     if (this.camera.near !== near || this.camera.far !== far) {
       this.camera.near = near;
