@@ -22,7 +22,8 @@
     "physics:shell": "node tools/physics/shell.mts",
     "witness:test": "node tools/witness/witness.mts",
     "ui:journalism": "node tools/ui/journalism.mts",
-    "ring:test": "node tools/ring/ring.mts"
+    "ring:test": "node tools/ring/ring.mts",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.20.0",
@@ -36,6 +37,7 @@
     "@typescript-eslint/parser": "^8.59.0",
     "@webgpu/types": "^0.1.74",
     "eslint": "^10.2.1",
+    "patch-package": "8.0.1",
     "prettier": "^3.8.3",
     "topojson-client": "^3.1.0",
     "typescript": "^6.0.3",

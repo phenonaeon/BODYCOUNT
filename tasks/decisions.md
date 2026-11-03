@@ -4,6 +4,27 @@ Load-bearing technical decisions. One entry per decision. Each entry: **what**, 
 
 ---
 
+## D-022 — three-avbd 0.3.0 carries one local patch: fallback colours do not persist (extends D-021 item 1)
+**Date:** 2026-11-03
+**Status:** committed (user ruling: "Patch three-avbd WGSL")
+
+**Decision.** `patches/three-avbd+0.3.0.patch` (patch-package, applied on `postinstall`) changes the shared colouring kernels. A body bucketed on a fallback colour (still pending, or never coloured) keeps that colour for the step only. It is stored flagged `PENDING`, and the next step's `colorCompact` treats it as uncoloured.
+
+**Why.** Unpatched, the fallback `cap − 1` persisted as colouring state, so "colours in use" stuck at the cap and `adapt` only ever grew it (to 42–64; 6–9 needed). Every colour is a dispatch per iteration. Measured on the laptop (tasks/weight-research-2026-11-02.md §6):
+- shell gate: ~180 → 32–40 ms/step;
+- compression wave: 48–62 → 37 ms/step;
+- witness bench: 82 → 33 ms/step average.
+
+The gate's settle phase is bit-identical.
+
+**Alternatives weighed.**
+- A `PileSolver` reset of the colour state after each batch of adds: rejected. It pokes internals from outside and treats the symptom.
+- Waiting for 0.4.0: rejected. It is not on npm, and it is unknown whether it changes this.
+
+**Reversal cost.** Low: delete the patch. On any three-avbd upgrade, re-check the colour cap with `__gate.profile()` and drop the patch if upstream fixed it. Draft upstream report: `tasks/upstream-three-avbd-colour-ratchet.md`.
+
+---
+
 ## D-021 — The pile solver is three-avbd; plastic joints carry D-019; the settle layer is freezing (supersedes D-017 items 1–2)
 **Date:** 2026-11-02
 **Status:** committed (user ruling, after the spike on `spike/three-avbd`)

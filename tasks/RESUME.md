@@ -8,7 +8,12 @@
 - **M1.1e shell: FAIL.** ms/step climbs to ~180 as slabs grow. Root cause: **three-avbd 0.3.0's colour cap ratchets** (uncoloured newborns get cap−1, keep it, cap never shrinks). One colour reset: 118 → 28 ms, below baseline. Separately the shell churns (re-promotions never stop, lifts to 4 m). Details: research §6.
 - New instrument: `__gate.profile()` (`PileSolver.profileStep()`): GPU ms per phase, colour cap, counters.
 - Witness, ring and earth benches boot clean. Witness pile step is 82 ms at 380 active (probably the same ratchet).
-- **Next, needs you:** pick the ratchet fix (research §6: WGSL patch, or PileSolver reset). Then rerun shell + witness; then shell tuning.
+- **Ratchet fixed (D-022, your pick: WGSL patch via patch-package).**
+  - Shell gate 32–40 ms/step; compression 37 ms (was 48–62); witness 33 ms average (was 82).
+  - The baseline settle is bit-identical.
+  - Draft upstream issue: `tasks/upstream-three-avbd-colour-ratchet.md` (not filed).
+- **Witness full run done** (todo M1.5). Open: −5.06 m handoff clearance, and residents kicked to 11.8 m/s.
+- **Next:** M1.1e shell churn. Re-promotions never stop, so settle and compression fail on max speed.
 - Still yours: M1.1c look pass, earth approach radii / extents look, journalism words (13) and rulings, the witness and ring questions.
 
 ## 2026-11-03 — cloud session: M1.1b, M1.1d code, M1.4 approach lighting

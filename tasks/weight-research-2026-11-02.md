@@ -164,3 +164,14 @@ Local GPU session after the cloud session. Tools: `__gate.profile()` (new; `Pile
 1. Patch three-avbd 0.3.0's WGSL (patch-package): the `cap − 1` fallback colours only this step's bucket and leaves the persistent state NO_COLOR, so the body is recoloured next step. Root-cause fix; report upstream with this repro.
 2. Workaround in `PileSolver`: reset colour state and cap after each batch of adds (one internal `writeBuffer`; costs one full recolouring, ~0.5 ms).
 3. Wait for 0.4.0 (not on npm as of 2026-11-03; unknown whether it changes this).
+
+**Fix taken (D-022): option 1, the WGSL patch.** Results with the patch:
+
+| Run | Before | After |
+|---|---|---|
+| Baseline gate, settle | PASS 99.7% / 0.34 m/s / 5.30 m, 35–39 ms | identical, 36–39 ms |
+| Baseline gate, compression (6,000 bodies) | 48 → 62 ms | 36.6–36.7 ms, PASS (max 0.03 m/s) |
+| Shell gate | 134 → 181 ms, heading for timeout | 32–48 ms (one spike of 64), completes at t=64; cap rises on a clash and shrinks back (12 → 17 → 11) |
+| Witness bench | 82 ms at 380 active | 32.8 ms average, 60.8 max, over the full run |
+
+The shell still fails its verdicts on speed (settle max 3.9 m/s, compression max 6.2 m/s): 464 re-promotions, lifts to 3.3 m, 699 cells queued at the end. That is the churn, not cost.

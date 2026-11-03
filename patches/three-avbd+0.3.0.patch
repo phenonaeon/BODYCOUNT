@@ -1,0 +1,30 @@
+diff --git a/node_modules/three-avbd/build/avbd2d/gpu/wgsl-topology.js b/node_modules/three-avbd/build/avbd2d/gpu/wgsl-topology.js
+index cb28b71..4129009 100644
+--- a/node_modules/three-avbd/build/avbd2d/gpu/wgsl-topology.js
++++ b/node_modules/three-avbd/build/avbd2d/gpu/wgsl-topology.js
+@@ -198,7 +198,10 @@ fn colorCompact(@builtin(global_invocation_id) gid: vec3u) {
+   if (b >= params.bodyCount) { return; }
+   let dst = params.stateBOffset;
+   if (!dynamicBody(i32(b))) { atomicStore(&color[dst + b], NO_COLOR); return; }
+-  var col = state(0u, b) & 0xffu;
++  // BODYCOUNT patch: a body that ended last step on a fallback colour (flagged PENDING by
++  // colorCount) starts uncoloured, so the rounds give it a free colour instead of keeping cap - 1
++  let prev = state(0u, b);
++  var col = select(prev & 0xffu, NO_COLOR, (prev & PENDING) != 0u);
+   if (col != NO_COLOR) {
+     var isMax = true;
+     for (var e = atomicLoad(&adj[b]); e < atomicLoad(&adj[b + 1u]) && isMax; e++) {
+@@ -277,8 +280,12 @@ fn colorCount(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocati
+     let s = state(0u, b);
+     col = s & 0xffu;
+     if ((s & PENDING) != 0u) { atomicAdd(&counters[C_CLASHES], 1u); }
++    // BODYCOUNT patch: a fallback colour (still pending, or never coloured) is used for this
++    // step's bucket only. Kept as state, it outlived the clash and pinned "colours in use" at
++    // the cap, so the cap only ever grew (three-avbd 0.3.0). Flagged, colorCompact drops it.
++    let fallback = (s & PENDING) != 0u || col == NO_COLOR;
+     if (col == NO_COLOR) { col = params.colorCap - 1u; }
+-    atomicStore(&color[b], col);
++    atomicStore(&color[b], col | select(0u, PENDING, fallback));
+     atomicMax(&counters[C_NUM_COLORS], col + 1u);
+   }
+   chunkColors[lid.x] = col;
