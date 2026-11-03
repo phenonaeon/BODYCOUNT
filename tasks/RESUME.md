@@ -1,6 +1,24 @@
 # RESUME — pick up here
 
-*Last session: 2026-10-19. The plan is tasks/todo.md v0.3; decisions run through D-019.*
+*Last session: 2026-11-02. The plan is tasks/todo.md v0.3; decisions run through D-020.*
+
+## 2026-11-02 — physics resumed: run C says the joint-limit fix holds
+- Hygiene first: pushed, CI green again, three r187 (see todo watchlist).
+- **Run C** (limits on, conservative gradient force, 608e73a) vs a fresh **B** (`?limits=0`), both on r187, visible pane, probe at t≈20.5:
+
+  | | A: old limits (10-19) | B: limits off | C: new limits |
+  |---|---|---|---|
+  | settled | 66% | 79.9% | 77.7% |
+  | asleep | 32% | 39.3% | 43.2% |
+  | max speed | 11.4 m/s | 7.9 m/s | 3.5 m/s |
+  | spinners >10 rad/s | 20 | 14 | 6 |
+  | bodies >1 m/s | — | 63 | 72 |
+
+- **Verdict: the energy pump is gone.** C matches B within run noise and beats it on max speed and spinners. Fresh B is a little worse than 10-19's B (84/47/3.6/1); async BVH timing makes runs nondeterministic, so read single runs as ±5 pts.
+- **The tail is no longer joint whip.** Fast bodies spread evenly over all 10 parts (about 5 each). Heads top the list only by lever arm: head and trunk share one spin (5.58 vs 5.6 rad/s). These are whole ragdolls still rocking on the pile surface at t=20.
+- **Run C continued to t=49, then stopped (user: 27 min of wall time is enough).** At t=49: 93.6% settled ✅, 71.3% asleep ❌ (≥90), max 1.79 m/s ❌ (≤1). Asleep plateaued at 64–71% from t≈38 with max-speed spikes of 3–8 m/s: the same failure shape as 10-19's sleep verdict. One lead: tangled ragdolls 368 + 43 rose 1.00 → 1.08 m mean height over 2.5 s while in contact and never slept, which suggests energy injection at the contact/limit interface (unproven).
+- **The big finding: sleep saves no compute.** Solver 105 ms/step at 20% asleep, 104 ms/step at 71% asleep. Asleep bodies are flagged but every kernel still dispatches over all 5,000 bodies. D-017's premise ("solver cost drops as the heap sleeps") fails as built. Render is only 19–31 ms/frame; physics is the weight. The budget is 16.6 ms per frame for everything, so we're ~6× over before rendering. **Next session: rethink the weight (see below), not more settle tuning.**
+- HUD "broadphase 13 s" is the async BVH rebuild's wall latency (autorun blocks the main thread for 30 steps per tick), not per-frame cost. Real cost: solver ~105 ms/step at 5,000 bodies on this machine, so t=20 takes ~7 min wall.
 
 ## 2026-10-19 (later) — M1.4 tombstones + source cards built; the user approved the globe look
 - Earth bench now carries the whole corpus: 103 tombstones, 284 accomplices, faint arcs, click → card, and the Capitol cluster. Details and open items are in todo.md under the M1.4 sub-plan.
