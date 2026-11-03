@@ -445,12 +445,25 @@ async function main(): Promise<void> {
 
   const poke = async (): Promise<void> => {
     const dyn = await solver.read();
+    if (dyn.length === 0) {
+      // Freeze/shell mode can leave nothing active: there is no body to shove. Say so
+      // rather than hang the autorun; the compression wave then tests re-promotion.
+      verdicts.poke = 'SKIPPED (no active bodies: every ragdoll is frozen)';
+      console.info(`[GATE poke] ${verdicts.poke}`);
+      setPhase('poke-evaluated', 'nothing to poke');
+      return;
+    }
     const cx = dyn.reduce((a, s) => a + s.position[0], 0) / dyn.length;
     const cz = dyn.reduce((a, s) => a + s.position[2], 0) / dyn.length;
     const target = dyn
       .filter((s) => Math.hypot(s.position[0] - cx, s.position[2] - cz) < 3.0)
       .sort((a, b) => a.position[1] - b.position[1])[0];
-    if (!target) return;
+    if (!target) {
+      verdicts.poke = 'SKIPPED (no active body within 3 m of the pile centre)';
+      console.info(`[GATE poke] ${verdicts.poke}`);
+      setPhase('poke-evaluated', 'nothing to poke');
+      return;
+    }
     solver.setBodyState(target.body, { velocity: [5.0, 2.0, 0.0], angularVelocity: [3.0, 0.0, 0.0] });
     const who = partOf.get(target.body);
     setPhase('poked', `shoved ragdoll ${who?.ragdoll ?? '?'} ${who?.part ?? ''}`);
