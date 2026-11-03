@@ -2,11 +2,12 @@
 // Covers the pure modules: counts, inline markup, text equivalents, "show as
 // number" figures, corrections validation, methodology quotes, presentation
 // (reduced-motion) resolution, and the globe's keyboard rules (orbitKeys.ts).
-// The DOM modules (src/ui/*.ts except motion.ts)
-// need a browser and are not exercised here.
+// The controls' methodology link, the methodology route (D-023) and the
+// methodology page's structure run on a minimal fake DOM (fakeDom.mts); the
+// other DOM modules, and all look, focus and reflow, need a browser.
 // Usage: npm run ui:journalism
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -30,6 +31,11 @@ import { CATEGORIES, parseCorpus } from '../../src/data/parse.ts';
 import type { EventRecord } from '../../src/data/parse.ts';
 import { CATEGORY_NAMES, textEquivalent } from '../../src/data/textEquivalent.ts';
 import { motionBudget, parsePresentationChoice, resolvePresentation, toggleNumber } from '../../src/ui/motion.ts';
+import { mountJournalismControls, type ControlsOptions } from '../../src/ui/controls.ts';
+import { renderCorrectionsLog, renderMethodology } from '../../src/ui/methodology.ts';
+import { METHODOLOGY_PAGE, methodologyHref } from '../../src/pages/methodology/route.ts';
+import viteConfig from '../../vite.config.ts';
+import { installFakeDom, type FakeElement } from './fakeDom.mts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel: string): string => readFileSync(join(root, rel), 'utf8');
@@ -263,6 +269,68 @@ check(toggleNumber('auto') === 'number' && toggleNumber('number') === 'auto' && 
   check(!owns(ev({ name: 'button' })) && !owns(ev({ name: 'source-card heading' })) && !owns(ev({ name: 'input' })), 'a focused control, card or field keeps its keys');
   check(!owns(ev(globe, { ctrlKey: true })) && !owns(ev(globe, { metaKey: true })) && !owns(ev(globe, { altKey: true })), 'modified presses are never taken (Ctrl/Cmd and +/- is browser zoom)');
   check(!owns(ev(globe, { isComposing: true })) && !owns(ev(globe, { defaultPrevented: true })), 'IME composition and handled events are left alone');
+}
+
+// --- methodology route + controls link (D-023), on a fake DOM --------------
+{
+  check(methodologyHref() === '/src/pages/methodology/index.html' && methodologyHref('/bodycount/') === '/bodycount/src/pages/methodology/index.html', 'methodologyHref joins the deployment base and the page path');
+  check(throws(() => methodologyHref('./')) && throws(() => methodologyHref('')) && throws(() => methodologyHref('/sub')), 'methodologyHref refuses a relative or unterminated base');
+  const page = read(METHODOLOGY_PAGE);
+  check(page.includes('src="./main.ts"') && page.includes('id="main"') && page.includes('href="#main"'), `${METHODOLOGY_PAGE} exists, loads main.ts, and has a skip link to #main`);
+  const input = (viteConfig as { build?: { rollupOptions?: { input?: Record<string, string> } } }).build?.rollupOptions?.input ?? {};
+  const inputs = Object.values(input).map((f) => f.replaceAll('\\', '/'));
+  check(inputs.length === 2 && inputs.some((f) => f.endsWith(`/${METHODOLOGY_PAGE}`)) && inputs.some((f) => f.endsWith('/index.html') && !f.includes('/src/')) && inputs.every((f) => existsSync(f)), 'vite build inputs: the app entry and the methodology page, both on disk');
+
+  const noop = (): void => undefined;
+  const base: ControlsOptions = { onPauseChange: noop, onExit: noop, onPresentationChange: noop };
+  const mount = (opts: Partial<ControlsOptions>): { parent: FakeElement; root: FakeElement } => {
+    const doc = installFakeDom();
+    const handle = mountJournalismControls(doc.body as unknown as HTMLElement, { ...base, ...opts });
+    return { parent: doc.body, root: handle.element as unknown as FakeElement };
+  };
+  const barOf = (root: FakeElement): FakeElement | undefined => root.findAll((e) => e.getAttribute('role') === 'group')[0];
+  const labels = (bar: FakeElement | undefined): string[] => (bar?.children ?? []).map((c) => `${c.tagName}:${c.textContent}`);
+
+  const plain = mount({});
+  check(labels(barOf(plain.root)).join('|') === 'BUTTON:Pause|BUTTON:Show as number|BUTTON:Exit' && plain.root.byTag('a').length === 0, 'controls without methodologyHref: the same three buttons, no link (backward-compatible)');
+  const href = methodologyHref();
+  const linked = mount({ methodologyHref: href, exitLabel: 'Exit to orbit' });
+  const bar = barOf(linked.root);
+  const link = bar?.children[3];
+  check(labels(bar).join('|') === 'BUTTON:Pause|BUTTON:Show as number|BUTTON:Exit to orbit|A:Methodology', 'methodologyHref adds a "Methodology" link after the buttons');
+  check(link?.getAttribute('href') === href && !link.hasAttribute('target') && !link.hasAttribute('role'), 'the link is a plain same-tab <a href> to the page (navigation, not a button)');
+  check(linked.parent.firstElementChild === linked.root && linked.root.firstElementChild?.tagName === 'ASIDE', 'content note still comes first in reading order');
+  check(throws(() => mount({ methodologyHref: '' })) && throws(() => mount({ methodologyHref: '  ' })), 'an empty methodologyHref is a wiring error');
+
+  // Page structure, as renderMethodology builds it on the page.
+  const doc = installFakeDom();
+  const main = doc.createElement('main');
+  doc.body.appendChild(main);
+  renderMethodology(main as unknown as HTMLElement, { corrections: [], events, publishable: false });
+  const navs = main.byTag('nav');
+  const sectionIds = main.byTag('section').map((e) => e.id);
+  const tocTargets = (navs[0]?.byTag('a') ?? []).map((a) => a.href.slice(1));
+  check(main.byTag('h1').length === 1 && navs.length === 1 && navs[0]?.getAttribute('aria-label') === 'On this page', 'page: one h1 and one labelled ToC nav');
+  check(tocTargets.length === sectionIds.length && tocTargets.every((id, i) => id === sectionIds[i]), `page: ${tocTargets.length.toString()} ToC links, each to a section in order (incl. the corrections log)`);
+  check(main.findAll((e) => e.className === 'bc-todo-user').length === methodologyTodos().length, 'page (publishable: false): every TODO-USER placeholder is shown');
+  check(main.byTag('table').length === 0 && main.textContent.includes('No corrections have been published.'), 'page: the empty log says so rather than showing an empty table');
+  check(throws(() => renderMethodology(main as unknown as HTMLElement, { publishable: true })), 'page: publishable: true refuses while placeholders remain');
+
+  const [first] = events;
+  if (!first) throw new Error('corpus is empty');
+  const entries: Parameters<typeof renderCorrectionsLog>[0] = [
+    { date: '2026-01-02', eventId: first.id, field: 'mid', before: '10', after: '12', reason: 'r1', sources: ['s1'], line: 1 },
+    { date: '2026-02-03', eventId: 'gone-id', field: 'row', before: 'x', after: null, reason: 'r2', sources: [], line: 2 },
+  ];
+  const log = renderCorrectionsLog(entries, events) as unknown as FakeElement;
+  const region = log.findAll((e) => e.getAttribute('role') === 'region')[0];
+  const caption = log.byTag('caption')[0];
+  const ths = log.byTag('th');
+  const rows = log.byTag('tbody')[0]?.byTag('tr') ?? [];
+  check(caption?.textContent === '2 corrections, newest first' && region?.getAttribute('aria-labelledby') === caption.id && region.getAttribute('tabindex') === '0', 'log table: captioned, inside a focusable scroll region named by the caption');
+  check(ths.length === 7 && ths.every((th) => th.scope === 'col'), 'log table: seven column headers, scope="col"');
+  const cells = rows.map((r) => r.children.map((c) => c.textContent));
+  check(cells[0]?.slice(0, 5).join('|') === '2026-02-03|gone-id (no longer in the corpus)|row|x|(empty)' && cells[1]?.[1] === inlinePlainText(first.name), 'log table: newest first, withdrawn ids and empty values labelled, event names shown');
 }
 
 if (failures > 0) {

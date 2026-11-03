@@ -17,12 +17,16 @@ const CSS = `
 :where(.source-card, .bc-controls, .bc-content-note, .bc-methodology, .bc-number, .bc-site-index) :focus-visible {
   outline: 3px solid #e0473c; outline-offset: 2px; }
 :where(.source-card, .bc-controls, .bc-content-note, .bc-number, .bc-site-index) button { min-width: 24px; min-height: 24px; }
-:where(.bc-controls) { position: fixed; left: 12px; bottom: 12px; z-index: 30; display: flex; gap: 8px;
+/* Note stacked above the bar in one fixed column, so a bar that wraps on a narrow screen (SC 1.4.10) pushes the note up instead of covering it. */
+:where(.bc-journalism) { position: fixed; left: 12px; bottom: 12px; z-index: 30; display: flex; flex-direction: column;
+  align-items: flex-start; gap: 8px; max-width: calc(100vw - 24px); }
+:where(.bc-controls) { display: flex; flex-wrap: wrap; gap: 8px;
   padding: 6px; background: #0b0b0e; color: #e9e2d0; font: 13px/1.4 ui-monospace, monospace; }
-:where(.bc-controls) button { font: inherit; color: inherit; background: none; border: 1px solid #e9e2d0;
+:where(.bc-controls) :is(button, a) { font: inherit; color: inherit; background: none; border: 1px solid #e9e2d0;
   padding: 4px 10px; cursor: pointer; }
+:where(.bc-controls) a { display: inline-flex; align-items: center; min-height: 24px; box-sizing: border-box; text-decoration: underline; }
 :where(.bc-controls) button[aria-pressed="true"] { background: #e9e2d0; color: #0b0b0e; }
-:where(.bc-content-note) { position: fixed; left: 12px; bottom: 60px; z-index: 30; max-width: min(420px, calc(100vw - 24px));
+:where(.bc-content-note) { max-width: min(420px, 100%);
   box-sizing: border-box; padding: 10px 12px; background: #e9e2d0; color: #141414; border: 2px solid #0b0b0e;
   font: 13px/1.45 ui-monospace, monospace; }
 :where(.bc-content-note) p { margin: 0 0 8px; }

@@ -7,8 +7,13 @@
 //
 // Accessibility: one <h1>, an <h2> per section, a table of contents as a
 // labelled <nav> of in-page links (SC 2.4.5, 2.4.6, 1.3.1); the corrections log
-// is a <table> with a caption and column headers (scope="col"). Plain DOM;
-// corpus and doc text only through textContent / appendInline.
+// is a <table> with a caption and column headers (scope="col"), inside a
+// focusable, labelled scroll region so a narrow screen scrolls the table, not
+// the page (SC 1.4.10, 2.1.1). Plain DOM; corpus and doc text only through
+// textContent / appendInline.
+//
+// Structure: article.bc-methodology > h1, nav, div.bc-methodology-body >
+// section… (the body wrapper lets a page lay the ToC beside the sections).
 
 import type { CorrectionEntry } from '../data/corrections.ts';
 import { METHODOLOGY_SECTIONS, TODO_USER, methodologyTodos, type MethodologySection } from '../data/methodology.ts';
@@ -60,6 +65,7 @@ export function renderMethodology(parent: HTMLElement, opts: MethodologyOptions 
   nav.appendChild(toc);
   page.appendChild(nav);
 
+  const body = el('div', undefined, 'bc-methodology-body');
   for (const s of sections) {
     const section = el('section');
     section.id = s.id;
@@ -79,10 +85,11 @@ export function renderMethodology(parent: HTMLElement, opts: MethodologyOptions 
       }
       section.appendChild(p);
     }
-    page.appendChild(section);
+    body.appendChild(section);
   }
 
-  if (opts.corrections) page.appendChild(renderCorrectionsLog(opts.corrections, opts.events ?? []));
+  if (opts.corrections) body.appendChild(renderCorrectionsLog(opts.corrections, opts.events ?? []));
+  page.appendChild(body);
   parent.appendChild(page);
   return page;
 }
@@ -102,7 +109,9 @@ export function renderCorrectionsLog(entries: readonly CorrectionEntry[], events
   }
 
   const table = el('table');
-  table.appendChild(el('caption', `${entries.length.toString()} correction${entries.length === 1 ? '' : 's'}, newest first`));
+  const caption = el('caption', `${entries.length.toString()} correction${entries.length === 1 ? '' : 's'}, newest first`);
+  caption.id = 'corrections-log-caption';
+  table.appendChild(caption);
   const head = el('thead');
   const hr = el('tr');
   for (const col of ['Date', 'Event', 'Field', 'Was', 'Now', 'Reason', 'Sources']) {
@@ -122,6 +131,13 @@ export function renderCorrectionsLog(entries: readonly CorrectionEntry[], events
     body.appendChild(tr);
   }
   table.appendChild(body);
-  section.appendChild(table);
+  // Seven columns cannot reflow into 320 px; the region scrolls instead and is
+  // a tab stop so keyboard users can scroll it too.
+  const scroller = el('div', undefined, 'bc-table-scroll');
+  scroller.setAttribute('role', 'region');
+  scroller.setAttribute('aria-labelledby', caption.id);
+  scroller.tabIndex = 0;
+  scroller.appendChild(table);
+  section.appendChild(scroller);
   return section;
 }
