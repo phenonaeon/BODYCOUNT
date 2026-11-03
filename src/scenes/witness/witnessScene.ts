@@ -554,8 +554,10 @@ export async function createWitnessScene(
       anchor.removeFromParent();
       anchor.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
-        o.geometry.dispose();
-        const mats: THREE.Material[] = Array.isArray(o.material) ? o.material : [o.material];
+        // instanceof narrows to Mesh<any, any>; name the real types for the type-aware lint.
+        const mesh = o as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
+        mesh.geometry.dispose();
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const m of mats) m.dispose();
         if (o instanceof THREE.InstancedMesh) o.dispose();
       });

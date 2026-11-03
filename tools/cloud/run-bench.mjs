@@ -236,7 +236,6 @@ async function main() {
       } catch (err) { log(`[harness] screenshot ${name} failed: ${err.message}`); }
     };
     const evaluate = (expr, ms) => withTimeout(page.evaluate(async (e) => {
-      // eslint-disable-next-line no-eval
       const v = await (0, eval)(e);
       try { return JSON.parse(JSON.stringify(v ?? null)); } catch { return String(v); }
     }, expr), ms, `evaluate ${expr.slice(0, 60)}`);
