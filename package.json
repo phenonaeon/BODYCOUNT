@@ -17,6 +17,7 @@
     "earth:verify": "node tools/earth/verify.mts",
     "earth:precision": "node tools/earth/precision.mts",
     "earth:markers": "node tools/earth/markers.mts",
+    "earth:extents": "node tools/earth/extents.mts",
     "physics:freeze": "node tools/physics/freeze.mts"
   },
   "dependencies": {

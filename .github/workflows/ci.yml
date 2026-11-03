@@ -31,6 +31,7 @@ jobs:
           npm run earth:verify
           npm run earth:precision
           npm run earth:markers
+          npm run earth:extents
 
       - name: Freeze-tier policy check
         run: npm run physics:freeze
