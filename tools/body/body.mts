@@ -44,6 +44,7 @@ console.log('\n# mesh integrity');
   let badIndex = 0;
   let minArea = Infinity;
   let openEdges = 0;
+  let misWound = 0;
   let inward = 0;
   let closedPieces = 0;
   let badNormal = 0;
@@ -57,6 +58,8 @@ console.log('\n# mesh integrity');
     }
     for (const piece of g.pieces) {
       const edges = new Map<string, number>();
+      /** Directed edges: +1 one way, -1 the other. A consistently wound closed surface sums to 0. */
+      const directed = new Map<string, number>();
       const key = (i: number): string => vertex(g, i).map((c) => Math.round(c * 1e5)).join(',');
       let volume = 0;
       for (let t = piece.firstTriangle; t < piece.firstTriangle + piece.triangleCount; t++) {
@@ -78,11 +81,13 @@ console.log('\n# mesh integrity');
           const q = keys[(k + 1) % 3] ?? '';
           const e = p < q ? `${p}|${q}` : `${q}|${p}`;
           edges.set(e, (edges.get(e) ?? 0) + 1);
+          directed.set(e, (directed.get(e) ?? 0) + (p < q ? 1 : -1));
         }
       }
       if (piece.closed) {
         closedPieces++;
         for (const count of edges.values()) if (count !== 2) openEdges++;
+        for (const sum of directed.values()) if (sum !== 0) misWound++;
         if (volume <= 0) inward++;
       }
     }
@@ -91,6 +96,7 @@ console.log('\n# mesh integrity');
   check(badIndex === 0, 'every index is in range');
   check(degenerate === 0, `no degenerate triangles (smallest area ${minArea.toExponential(2)} m²)`);
   check(openEdges === 0, `every closed piece is watertight once welded (${closedPieces} pieces, ${openEdges} open edges)`);
+  check(misWound === 0, `every closed piece is wound consistently: no face turned inside out (${misWound} edges disagree)`);
   check(inward === 0, 'every closed piece faces outward (positive volume)');
   check(badNormal === 0, 'every normal is unit length');
   check(mixedZone === 0, 'palette zone is constant over every triangle');

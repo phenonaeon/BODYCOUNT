@@ -9,7 +9,7 @@
 // window.__body: view(name) resolves once frames of that view have rendered.
 
 import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu';
+import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createInkPipeline, setInkId, type InkView } from '../../render/ink';
 import { createToonMaterial, createToonRamp } from '../../render/toon';
@@ -31,6 +31,8 @@ declare global {
       views: readonly ViewName[];
       /** Switches the camera (and silhouette paint) and resolves after `frames` frames. */
       view: (name: ViewName, frames?: number) => Promise<string>;
+      /** A free camera for inspecting one spot; resolves like view(). */
+      look: (eye: [number, number, number], target: [number, number, number], frames?: number) => Promise<string>;
       setInkView: (view: InkView) => void;
       stats: () => BenchStats;
       capture: (rect: PixelRect) => Promise<Uint8Array>;
@@ -53,7 +55,7 @@ interface BenchStats {
 const PAPER = 0xe9e2d0;
 const GROUND = 0xcfc5ab;
 const LINEUP = 8;
-const SPACING = 1.45;
+const SPACING = 1.32;
 /** The posed row stands apart from the line-up, so each view frames one group. */
 const POSED_X = 20;
 const POSED_Z = 0;
@@ -83,16 +85,22 @@ async function main(): Promise<void> {
   const orbit = new OrbitControls(camera, renderer.domElement);
 
   const ramp = createToonRamp();
+  const hero = params.get('ink') !== 'pile';
+  // ink.ts picks a line's colour from the pixel it lands on, so the outer half of a
+  // hero outline takes its neighbour's ink. With hero lines, the ground and a paper
+  // backdrop are tagged hero too, so the whole contour is one black line.
   const groundMaterial = createToonMaterial(GROUND, ramp);
-  setInkId(groundMaterial, 4000);
-  scene.add(new THREE.Mesh(new THREE.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), groundMaterial));
+  setInkId(groundMaterial, 4000, { hero });
+  scene.add(new THREE.Mesh(new THREE.PlaneGeometry(160, 160).rotateX(-Math.PI / 2), groundMaterial));
+  const backdropMaterial = new MeshBasicNodeMaterial({ color: PAPER, side: THREE.BackSide });
+  setInkId(backdropMaterial, 4001, { hero });
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(95, 24, 12), backdropMaterial));
 
   // People: the line-up wears variants 0..7, the posed row 8..11, so the bench
   // shows 12 of the 16 shapes; seeds pick height and palette.
   const people: Person[] = [];
   for (let i = 0; i < LINEUP + KEY_POSES.length; i++) people.push(personWithVariant(101 + i * 7, i));
   const pose = new PoseBuffer(people.length * BODIES_PER_RAGDOLL);
-  const hero = params.get('ink') !== 'pile';
   const placed: Placed[] = people.map((person, i) => {
     const data = buildBodyGeometry(person.shape);
     let poses: PartPoses;
@@ -120,7 +128,9 @@ async function main(): Promise<void> {
     return { person, data, poses, mesh };
   });
 
-  const ink = createInkPipeline(renderer, scene, camera, { fullWidthDistance: 30 });
+  // ?inkwidth= overrides the line half-width in pixels (ink.ts default 1.25, the gate's).
+  const inkWidth = Number.parseFloat(params.get('inkwidth') ?? '');
+  const ink = createInkPipeline(renderer, scene, camera, { fullWidthDistance: 30, ...(Number.isFinite(inkWidth) ? { width: inkWidth } : {}) });
   const initialInk = params.get('inkview') as InkView | null;
   if (initialInk) ink.setView(initialInk);
   const inkKeys: Record<string, InkView> = { Digit1: 'final', Digit2: 'edges', Digit3: 'normal', Digit4: 'depth', Digit5: 'id' };
@@ -142,15 +152,22 @@ async function main(): Promise<void> {
         return { eye: [c[0], 3.0, 4.6], target: [c[0], 2.55, 0] };
       }
       case 'threequarter':
-        return { eye: [9.5, 3.2, 10.5], target: [0, 1.5, 0] };
+        return { eye: [8.2, 3.0, 9.2], target: [0, 1.5, 0] };
       case 'lineup':
       case 'silhouette':
-        return { eye: [0, 2.2, 15.5], target: [0, 1.55, 0] };
+        return { eye: [0, 2.1, 10.6], target: [0, 1.6, 0] };
     }
   };
   const black = Array.from({ length: ZONE_COUNT }, () => 0x000000);
   let frame = 0;
+  let fps = 0;
   let current: ViewName = 'lineup';
+  const hud = document.getElementById('body-hud');
+  const triangles = placed.map((p) => p.data.triangleCount);
+  const writeHud = (): void => {
+    if (!hud) return;
+    hud.textContent = `hero body bench — ${current}\n${placed.length} bodies · ${Math.min(...triangles)}–${Math.max(...triangles)} tris/body · ${placed.length} body draws (${renderer.info.render.drawCalls} draw calls) · ${fps.toFixed(1)} fps`;
+  };
   const applyView = (name: ViewName): void => {
     current = name;
     const { eye, target } = cameraFor(name);
@@ -158,11 +175,10 @@ async function main(): Promise<void> {
     orbit.target.set(...target);
     orbit.update();
     for (const p of placed) p.mesh.paint(0, name === 'silhouette' ? black : p.person.palette);
+    writeHud();
   };
   const requested = params.get('view') as ViewName | null;
   applyView(requested && VIEW_NAMES.includes(requested) ? requested : 'lineup');
-
-  const triangles = placed.map((p) => p.data.triangleCount);
   const stats = (): BenchStats => ({
     bodies: placed.length,
     draws: placed.length,
@@ -185,15 +201,19 @@ async function main(): Promise<void> {
     })),
   });
 
-  const hud = document.getElementById('body-hud');
   const waiters: { until: number; resolve: (v: string) => void }[] = [];
   let lastHud = performance.now();
-  let fps = 0;
   window.__body = {
     ready: false,
     views: VIEW_NAMES,
     view: (name, frames = 3) => {
       applyView(name);
+      return new Promise((resolve) => waiters.push({ until: frame + frames, resolve }));
+    },
+    look: (eye, target, frames = 3) => {
+      camera.position.set(...eye);
+      orbit.target.set(...target);
+      orbit.update();
       return new Promise((resolve) => waiters.push({ until: frame + frames, resolve }));
     },
     setInkView: ink.setView,
@@ -218,10 +238,7 @@ async function main(): Promise<void> {
     const now = performance.now();
     fps = fps * 0.8 + (1000 / Math.max(1, now - lastHud)) * 0.2;
     lastHud = now;
-    if (hud && frame % 10 === 1) {
-      const s = stats();
-      hud.textContent = `hero body bench — ${current}\n${s.bodies} bodies · ${s.trianglesPerBody.min}–${s.trianglesPerBody.max} tris/body · ${s.draws} body draws (${s.drawCalls} draw calls) · ${fps.toFixed(1)} fps`;
-    }
+    if (frame % 10 === 1) writeHud();
     for (let i = waiters.length - 1; i >= 0; i--) {
       const w = waiters[i];
       if (w && frame >= w.until) {

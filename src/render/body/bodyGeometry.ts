@@ -233,7 +233,8 @@ function loft(b: Builder, spec: Loft): void {
   const last = at(rings, rings.length - 1);
   const dir = Math.sign(last.t - first.t) || 1;
   const apex = spec.apex ?? 0.015;
-  const cap = (ring: Ring, row: number[], kind: Cap, along: number): void => {
+  // The start cap winds against the end cap, so both face out of the same closed surface.
+  const cap = (ring: Ring, row: number[], kind: Cap, along: number, flip: boolean): void => {
     const c = centre(ring, spec.axis, kind === 'smooth' ? along : 0);
     const centreIndex = b.vertex(c, spec.skin(c));
     // A hard cap gets its own rim vertices, so its normal breaks from the side: a hem line.
@@ -241,19 +242,14 @@ function loft(b: Builder, spec: Loft): void {
       const p = ringPoint(ring, (2 * Math.PI * k) / n, spec.axis);
       return b.vertex(p, spec.skin(p));
     }) : row;
-    for (let k = 0; k < n; k++) b.tri(centreIndex, at(rim, k), at(rim, (k + 1) % n));
+    for (let k = 0; k < n; k++) {
+      const k1 = (k + 1) % n;
+      if (flip) b.tri(centreIndex, at(rim, k1), at(rim, k));
+      else b.tri(centreIndex, at(rim, k), at(rim, k1));
+    }
   };
-  cap(first, at(rows, 0), spec.start, -dir * apex);
-  cap(last, at(rows, rows.length - 1), spec.end, dir * apex);
-  b.end();
-}
-
-/** An open, flat decal quad strip (face marks): corners in order around, facing +z. */
-function decal(b: Builder, name: string, zone: number, quad: [V3, V3, V3, V3], skin: Skin): void {
-  b.begin(name, zone, false);
-  const i = quad.map((p) => b.vertex(p, skin));
-  b.tri(at(i, 0), at(i, 1), at(i, 2));
-  b.tri(at(i, 0), at(i, 2), at(i, 3));
+  cap(first, at(rows, 0), spec.start, -dir * apex, true);
+  cap(last, at(rows, rows.length - 1), spec.end, dir * apex, false);
   b.end();
 }
 
@@ -343,9 +339,9 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
         ring(0.02, 0.285 * mix(W, C, 0.6), 0.145 * mix(B, 1, 0.5), 0.13, 2.4),
         ring(0.17, 0.318 * C, 0.155 + 0.012 * U, 0.14, 2.5, bust),
         ring(0.3, 0.335 * C, 0.15 + 0.01 * U, 0.145, 2.7),
-        ring(0.41, 0.3 * C, 0.12, 0.125, 2.7),
-        ring(0.49, 0.19 * mix(1, C, 0.5), 0.085, 0.1, 2.4),
-        ring(0.56, 0.105 * N + 0.012, 0.068, 0.078, 2.2),
+        ring(0.405, 0.3 * C, 0.095, 0.105, 2.2),
+        ring(0.495, 0.22 * mix(1, C, 0.5), 0.088, 0.102, 2.4),
+        ring(0.56, 0.118 * N + 0.012, 0.078, 0.088, 2.2),
       ],
     });
     const H = shape.hip;
@@ -354,9 +350,9 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
       rings: [
         ring(-0.17, 0.258 * W, 0.13 * B, 0.122, 2.3),
         ring(-0.3, 0.278 * H, 0.128 * mix(B, 1, 0.5), 0.145, 2.3),
-        ring(-0.42, 0.29 * H, 0.12, 0.163, 2.2),
-        ring(-0.52, 0.265 * H, 0.105, 0.152, 2.2),
-        ring(-0.59, 0.16, 0.07, 0.09, 2.2),
+        ring(-0.42, 0.29 * H, 0.15 * mix(H, shape.limb, 0.5), 0.163, 2.3),
+        ring(-0.52, 0.25 * H, 0.142, 0.152, 2.3),
+        ring(-0.59, 0.14, 0.085, 0.09, 2.2),
       ],
     });
     if (dress || bottomStyle === 'skirt') {
@@ -373,9 +369,9 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
         name: 'skirt', axis: 'y', segments: 16, zone, skin: skirtSkin, start: 'smooth', end: 'hard',
         rings: [
           ring(-0.2, 0.262 * W + 0.004, 0.132 * B + 0.004, 0.124, 2.3),
-          ring(-0.4, 0.3 * H + 0.015, 0.15 * mix(B, 1, 0.5), 0.185, 2.2),
-          ring(-0.7, 0.32 * H + 0.02, 0.18, 0.2, 2.2),
-          ring(-1.0, 0.335 * H + 0.02, 0.2, 0.215, 2.2),
+          ring(-0.4, 0.31 * H + 0.02, 0.165 * mix(B, 1, 0.5) + 0.01, 0.19, 2.3),
+          ring(-0.7, 0.325 * mix(H, shape.limb, 0.5) + 0.025, 0.2, 0.21, 2.3),
+          ring(-1.0, 0.33 * mix(H, shape.limb, 0.5) + 0.025, 0.2, 0.21, 2.3),
         ],
       });
     }
@@ -388,10 +384,10 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
     loft(b, {
       name: 'neck', axis: 'y', segments: 8, zone: ZONE.skin, skin: neckSkin, start: 'smooth', end: 'smooth',
       rings: [
-        { t: 0.47, cu: 0, cv: -0.01, ru: 0.095 * N, rvPos: 0.085 * N, rvNeg: 0.085 * N },
-        { t: 0.6, cu: 0, cv: -0.006, ru: 0.084 * N, rvPos: 0.077 * N, rvNeg: 0.077 * N },
-        { t: 0.7, cu: 0, cv: -0.004, ru: 0.078 * N, rvPos: 0.072 * N, rvNeg: 0.072 * N },
-        { t: 0.79, cu: 0, cv: -0.02, ru: 0.072, rvPos: 0.068, rvNeg: 0.068 },
+        { t: 0.47, cu: 0, cv: -0.012, ru: 0.108 * N, rvPos: 0.092 * N, rvNeg: 0.092 * N },
+        { t: 0.6, cu: 0, cv: -0.01, ru: 0.094 * N, rvPos: 0.084 * N, rvNeg: 0.084 * N },
+        { t: 0.7, cu: 0, cv: -0.012, ru: 0.09 * N, rvPos: 0.08 * N, rvNeg: 0.08 * N },
+        { t: 0.79, cu: 0, cv: -0.025, ru: 0.084, rvPos: 0.076, rvNeg: 0.076 },
       ],
     });
   }
@@ -411,40 +407,41 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
     const D = shape.shoulder;
     const L = shape.limb;
     const keys: Key[] = [
-      { y: SHOULDER_Y + 0.07, rx: 0.062 * D, rz: 0.06 * D, cx: -0.012 },
-      { y: SHOULDER_Y + 0.045, rx: 0.1 * D, rz: 0.094 * D, cx: -0.006 },
-      { y: SHOULDER_Y, rx: 0.12 * D, rz: 0.106 * D },
-      { y: SHOULDER_Y - 0.1, rx: mix(0.112 * D, 0.1 * L, 0.5), rz: 0.1 * mix(D, L, 0.5), cx: 0.002 },
-      { y: SHOULDER_Y - 0.24, rx: 0.09 * L, rz: 0.095 * L, cx: 0.005 },
-      { y: ELBOW_Y + 0.12, rx: 0.077 * L, rz: 0.08 * L, cx: 0.008 },
-      { y: ELBOW_Y, rx: 0.07 * L, rz: 0.072 * L, cx: 0.01 },
-      { y: ELBOW_Y - 0.09, rx: 0.075 * L, rz: 0.079 * L, cx: 0.012, cz: 0.004 },
-      { y: ELBOW_Y - 0.26, rx: 0.058 * L, rz: 0.064 * L, cx: 0.012 },
-      { y: WRIST_Y, rx: 0.044 * L, rz: 0.051 * L, cx: 0.01 },
+      // The deltoid: a hemisphere over the joint, tall enough to swallow the torso's shoulder corner.
+      { y: SHOULDER_Y + 0.055, rx: 0.073 * D, rz: 0.076 * D, cx: -0.05 },
+      { y: SHOULDER_Y + 0.02, rx: 0.1 * D, rz: 0.102 * D, cx: -0.042 },
+      { y: SHOULDER_Y - 0.03, rx: 0.112 * D, rz: 0.112 * D, cx: -0.032 },
+      { y: SHOULDER_Y - 0.1, rx: mix(0.108 * D, 0.104 * L, 0.5), rz: 0.108 * mix(D, L, 0.5), cx: -0.018 },
+      { y: SHOULDER_Y - 0.24, rx: 0.098 * L, rz: 0.104 * L, cx: -0.006 },
+      { y: ELBOW_Y + 0.12, rx: 0.086 * L, rz: 0.09 * L, cx: 0.004 },
+      { y: ELBOW_Y, rx: 0.08 * L, rz: 0.082 * L, cx: 0.01 },
+      { y: ELBOW_Y - 0.09, rx: 0.086 * L, rz: 0.09 * L, cx: 0.01, cz: 0.006 },
+      { y: ELBOW_Y - 0.26, rx: 0.068 * L, rz: 0.074 * L, cx: 0.018, cz: 0.01 },
+      { y: WRIST_Y, rx: 0.052 * L, rz: 0.06 * L, cx: 0.024, cz: 0.014 },
     ];
     const armSkin = (p: V3): Skin => {
       const y = p[1];
-      if (y > ELBOW_Y + 0.06) return blend(upper, PART.trunk, 0.45 * smooth(SHOULDER_Y - 0.04, SHOULDER_Y + 0.08, y));
+      if (y > ELBOW_Y + 0.06) return blend(upper, PART.trunk, 0.45 * smooth(SHOULDER_Y - 0.06, SHOULDER_Y + 0.07, y));
       return blend(upper, fore, smooth(ELBOW_Y + 0.05, ELBOW_Y - 0.05, y));
     };
-    const topY = SHOULDER_Y + 0.07;
+    const topY = SHOULDER_Y + 0.055;
     const spans: Span[] = shape.top === 'tee'
       ? [
-          { from: topY, to: SHOULDER_Y - 0.21, zone: top, inflate: 0.012, start: 'smooth', end: 'hard' },
-          { from: SHOULDER_Y - 0.17, to: WRIST_Y, zone: ZONE.skin, inflate: 0, start: 'smooth', end: 'smooth' },
+          { from: topY, to: SHOULDER_Y - 0.23, zone: top, inflate: 0.01, start: 'smooth', end: 'hard' },
+          { from: SHOULDER_Y - 0.19, to: WRIST_Y, zone: ZONE.skin, inflate: 0, start: 'smooth', end: 'smooth' },
         ]
       : shape.top === 'longsleeve'
-        ? [{ from: topY, to: WRIST_Y + 0.025, zone: top, inflate: 0.012, start: 'smooth', end: 'hard' }]
+        ? [{ from: topY, to: WRIST_Y + 0.025, zone: top, inflate: 0.01, start: 'smooth', end: 'hard' }]
         // Tank top and dress: bare arms.
         : [{ from: topY, to: WRIST_Y, zone: ZONE.skin, inflate: 0, start: 'smooth', end: 'smooth' }];
-    limb(b, `arm${side < 0 ? 'L' : 'R'}`, keys, spans, SHOULDER_X, side, 8, armSkin, 0.02);
+    limb(b, `arm${side < 0 ? 'L' : 'R'}`, keys, spans, SHOULDER_X, side, 8, armSkin, 0.027);
 
     const H = shape.limb;
     const hand: Key[] = [
-      { y: WRIST_Y + 0.04, rx: 0.032 * H, rz: 0.042 * H, cx: 0.004 },
-      { y: WRIST_Y - 0.04, rx: 0.036 * H, rz: 0.06 * H, cx: 0.0, cz: 0.008 },
-      { y: WRIST_Y - 0.12, rx: 0.031 * H, rz: 0.058 * H, cx: -0.002, cz: 0.014 },
-      { y: WRIST_Y - 0.185, rx: 0.024 * H, rz: 0.044 * H, cx: -0.004, cz: 0.016 },
+      { y: WRIST_Y + 0.04, rx: 0.038 * H, rz: 0.048 * H, cx: 0.022, cz: 0.012 },
+      { y: WRIST_Y - 0.04, rx: 0.044 * H, rz: 0.072 * H, cx: 0.026, cz: 0.02 },
+      { y: WRIST_Y - 0.12, rx: 0.04 * H, rz: 0.072 * H, cx: 0.026, cz: 0.028 },
+      { y: WRIST_Y - 0.185, rx: 0.032 * H, rz: 0.058 * H, cx: 0.024, cz: 0.032 },
     ];
     limb(b, `hand${side < 0 ? 'L' : 'R'}`, hand, [{ from: WRIST_Y + 0.04, to: WRIST_Y - 0.185, zone: ZONE.skin, inflate: 0, start: 'smooth', end: 'smooth' }],
       SHOULDER_X, side, 8, () => rigid(fore), 0.025);
@@ -457,17 +454,17 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
     const L = shape.limb;
     const Hm = mix(shape.hip, shape.limb, 0.5);
     const keys: Key[] = [
-      { y: HIP_Y + 0.13, rx: 0.115, rz: 0.12 },
-      { y: HIP_Y, rx: 0.148 * Hm, rz: 0.148 * Hm, cx: 0.005 },
-      { y: HIP_Y - 0.2, rx: 0.136 * L, rz: 0.142 * L },
-      { y: HIP_Y - 0.45, rx: 0.116 * L, rz: 0.12 * L, cx: -0.008 },
-      { y: KNEE_Y + 0.13, rx: 0.097 * L, rz: 0.1 * L, cx: -0.012 },
-      { y: KNEE_Y, rx: 0.088 * L, rz: 0.093 * L, cx: -0.014, cz: 0.006 },
-      { y: KNEE_Y - 0.12, rx: 0.09 * L, rz: 0.1 * L, cx: -0.014, cz: -0.012 },
-      { y: KNEE_Y - 0.25, rx: 0.087 * L, rz: 0.097 * L, cx: -0.013, cz: -0.018 },
-      { y: KNEE_Y - 0.45, rx: 0.065 * L, rz: 0.068 * L, cx: -0.012, cz: -0.008 },
-      { y: ANKLE_Y, rx: 0.051 * L, rz: 0.054 * L, cx: -0.012 },
-      { y: ANKLE_Y - 0.07, rx: 0.047 * L, rz: 0.05 * L, cx: -0.012 },
+      { y: HIP_Y + 0.13, rx: 0.12, rz: 0.11, cx: -0.01 },
+      { y: HIP_Y, rx: 0.152 * Hm, rz: 0.146 * Hm, cx: -0.004 },
+      { y: HIP_Y - 0.2, rx: 0.144 * L, rz: 0.15 * L, cx: -0.008 },
+      { y: HIP_Y - 0.45, rx: 0.126 * L, rz: 0.132 * L, cx: -0.014 },
+      { y: KNEE_Y + 0.13, rx: 0.108 * L, rz: 0.112 * L, cx: -0.016 },
+      { y: KNEE_Y, rx: 0.098 * L, rz: 0.104 * L, cx: -0.016, cz: 0.008 },
+      { y: KNEE_Y - 0.12, rx: 0.1 * L, rz: 0.11 * L, cx: -0.014, cz: -0.012 },
+      { y: KNEE_Y - 0.25, rx: 0.098 * L, rz: 0.11 * L, cx: -0.012, cz: -0.02 },
+      { y: KNEE_Y - 0.45, rx: 0.074 * L, rz: 0.078 * L, cx: -0.012, cz: -0.01 },
+      { y: ANKLE_Y, rx: 0.06 * L, rz: 0.064 * L, cx: -0.012 },
+      { y: ANKLE_Y - 0.07, rx: 0.054 * L, rz: 0.058 * L, cx: -0.012 },
     ];
     const legSkin = (p: V3): Skin => {
       const y = p[1];
@@ -497,11 +494,11 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
       name: `foot${side < 0 ? 'L' : 'R'}`, axis: 'z', segments: 8, zone: shape.shoes ? ZONE.dark : ZONE.skin, skin: () => rigid(shin),
       start: 'smooth', end: 'smooth', apex: 0.022,
       rings: [
-        foot(-0.085, 0.036 + g, 0.04 + g, 0.032, 0.036),
-        foot(-0.055, 0.05 + g, 0.075 + g, 0.05, 0.052),
-        foot(0.02, 0.057 + g, 0.058 + g, 0.045, 0.045),
-        foot(0.11, 0.058 + g, 0.038 + g, 0.032, 0.032),
-        foot(0.175, 0.05 + g, 0.026 + g, 0.024, 0.024),
+        foot(-0.095, 0.042 + g, 0.045 + g, 0.036, 0.04),
+        foot(-0.06, 0.058 + g, 0.085 + g, 0.052, 0.054),
+        foot(0.03, 0.066 + g, 0.066 + g, 0.046, 0.046),
+        foot(0.12, 0.07 + g, 0.044 + g, 0.036, 0.036),
+        foot(0.185, 0.058 + g, 0.032 + g, 0.028, 0.028),
       ],
     });
   }
@@ -527,8 +524,11 @@ interface HeadProfile {
   rings: Ring[];
   /** The head's own cross-sections (without bumps), for the face and hair. */
   keys: HeadRing[];
-  /** Surface point toward angle θ on the section at key height dy (unscaled), pushed `out` metres. */
-  surface: (theta: number, dy: number, out: number) => V3;
+  /**
+   * Surface point toward angle θ on the section at key height dy (unscaled), pushed
+   * `out` metres. `bumps` includes the nose, brow and ears (the face marks sit on them).
+   */
+  surface: (theta: number, dy: number, out: number, bumps?: boolean) => V3;
 }
 
 function headProfile(shape: BodyShape): HeadProfile {
@@ -536,15 +536,15 @@ function headProfile(shape: BodyShape): HeadProfile {
   const sx = shape.headWidth;
   const sy = shape.headHeight;
   const keys: HeadRing[] = [
-    { dy: -0.188, hw: 0.048 * J, zf: 0.128, zb: 0.04, p: 2, nose: 0, ear: 0, brow: 0 },
-    { dy: -0.165, hw: 0.09 * J, zf: 0.15, zb: -0.03, p: 2.1, nose: 0, ear: 0, brow: 0 },
-    { dy: -0.115, hw: 0.124 * mix(J, 1, 0.4), zf: 0.158, zb: -0.1, p: 2.2, nose: 0, ear: 0, brow: 0 },
-    { dy: -0.055, hw: 0.146, zf: 0.162, zb: -0.152, p: 2.2, nose: 0.042, ear: 0.016, brow: 0 },
-    { dy: 0.0, hw: 0.156, zf: 0.165, zb: -0.17, p: 2.2, nose: 0.02, ear: 0.016, brow: 0 },
-    { dy: 0.06, hw: 0.16, zf: 0.166, zb: -0.178, p: 2.2, nose: 0, ear: 0, brow: 0.008 },
-    { dy: 0.12, hw: 0.152, zf: 0.146, zb: -0.174, p: 2.2, nose: 0, ear: 0, brow: 0 },
-    { dy: 0.172, hw: 0.118, zf: 0.106, zb: -0.14, p: 2.1, nose: 0, ear: 0, brow: 0 },
-    { dy: 0.203, hw: 0.064, zf: 0.054, zb: -0.074, p: 2, nose: 0, ear: 0, brow: 0 },
+    { dy: -0.196, hw: 0.07 * J, zf: 0.142, zb: 0.03, p: 2.2, nose: 0, ear: 0, brow: 0 },
+    { dy: -0.17, hw: 0.112 * J, zf: 0.162, zb: -0.03, p: 2.3, nose: 0, ear: 0, brow: 0 },
+    { dy: -0.118, hw: 0.142 * mix(J, 1, 0.4), zf: 0.17, zb: -0.1, p: 2.4, nose: 0, ear: 0, brow: 0 },
+    { dy: -0.055, hw: 0.158, zf: 0.174, zb: -0.158, p: 2.3, nose: 0.044, ear: 0.018, brow: 0 },
+    { dy: 0.0, hw: 0.166, zf: 0.176, zb: -0.178, p: 2.3, nose: 0.02, ear: 0.018, brow: 0 },
+    { dy: 0.06, hw: 0.17, zf: 0.178, zb: -0.186, p: 2.3, nose: 0, ear: 0, brow: 0.01 },
+    { dy: 0.125, hw: 0.162, zf: 0.158, zb: -0.182, p: 2.3, nose: 0, ear: 0, brow: 0 },
+    { dy: 0.178, hw: 0.126, zf: 0.114, zb: -0.146, p: 2.2, nose: 0, ear: 0, brow: 0 },
+    { dy: 0.208, hw: 0.068, zf: 0.058, zb: -0.078, p: 2, nose: 0, ear: 0, brow: 0 },
   ];
   const bumpOf = (k: HeadRing) => (theta: number): number => {
     const front = Math.max(0, Math.cos((theta - Math.PI / 2) * 2.2)) ** 2;
@@ -567,7 +567,10 @@ function headProfile(shape: BodyShape): HeadProfile {
       const c = at(keys, i + 1);
       if (dy >= a.dy && dy <= c.dy) {
         const t = (dy - a.dy) / (c.dy - a.dy);
-        return { dy, hw: mix(a.hw, c.hw, t), zf: mix(a.zf, c.zf, t), zb: mix(a.zb, c.zb, t), p: mix(a.p, c.p, t), nose: 0, ear: 0, brow: 0 };
+        return {
+          dy, hw: mix(a.hw, c.hw, t), zf: mix(a.zf, c.zf, t), zb: mix(a.zb, c.zb, t), p: mix(a.p, c.p, t),
+          nose: mix(a.nose, c.nose, t), ear: mix(a.ear, c.ear, t), brow: mix(a.brow, c.brow, t),
+        };
       }
     }
     return at(keys, keys.length - 1);
@@ -575,43 +578,57 @@ function headProfile(shape: BodyShape): HeadProfile {
   return {
     rings: keys.map((k) => toRing(k)),
     keys,
-    surface: (theta, dy, out) => ringPoint(toRing(sample(dy), out, false), theta, 'y'),
+    surface: (theta, dy, out, bumps = false) => ringPoint(toRing(sample(dy), out, bumps), theta, 'y'),
   };
 }
 
 /** Closed eyes, brows and mouth: dark decals just proud of the face. */
 function faceMarks(b: Builder, head: HeadProfile): void {
-  // A mark from x0 to x1 (x0 < x1) at key heights dy0 / dy1, `thick` tall, on the surface.
+  const PROUD = 0.01;
+  const STRIPS = 3;
+  // The front surface point whose x is `x`, at key height dy: search θ on the front half.
+  const onFace = (x: number, dy: number): V3 => {
+    let lo = 0.0;
+    let hi = Math.PI / 2;
+    const want = Math.abs(x);
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (head.surface(mid, dy, PROUD, true)[0] > want) lo = mid;
+      else hi = mid;
+    }
+    const p = head.surface((lo + hi) / 2, dy, PROUD, true);
+    return [Math.sign(x) * Math.abs(p[0]), p[1], p[2]];
+  };
+  // A mark from x0 to x1 (x0 < x1) at key heights dy0 / dy1, `thick` tall, in strips along the surface.
   const mark = (name: string, x0: number, x1: number, dy0: number, dy1: number, thick: number): void => {
-    const onFace = (x: number, dy: number): V3 => {
-      // The front surface point whose x is `x`: search θ on the front half.
-      let lo = 0.0;
-      let hi = Math.PI / 2;
-      const want = Math.abs(x);
-      for (let i = 0; i < 30; i++) {
-        const mid = (lo + hi) / 2;
-        const p = head.surface(mid, dy, 0.006);
-        if (p[0] > want) lo = mid;
-        else hi = mid;
-      }
-      const p = head.surface((lo + hi) / 2, dy, 0.006);
-      return [Math.sign(x) * Math.abs(p[0]), p[1], p[2]];
-    };
     const h = thick / 2;
-    decal(b, name, ZONE.dark, [
-      onFace(x0, dy0 - h), onFace(x1, dy1 - h), onFace(x1, dy1 + h), onFace(x0, dy0 + h),
-    ], rigid(PART.head));
+    b.begin(name, ZONE.dark, false);
+    const low: number[] = [];
+    const high: number[] = [];
+    for (let i = 0; i <= STRIPS; i++) {
+      const t = i / STRIPS;
+      const x = mix(x0, x1, t);
+      const dy = mix(dy0, dy1, t);
+      low.push(b.vertex(onFace(x, dy - h), rigid(PART.head)));
+      high.push(b.vertex(onFace(x, dy + h), rigid(PART.head)));
+    }
+    for (let i = 0; i < STRIPS; i++) {
+      b.tri(at(low, i), at(low, i + 1), at(high, i + 1));
+      b.tri(at(low, i), at(high, i + 1), at(high, i));
+    }
+    b.end();
   };
   for (const side of [-1, 1]) {
-    // Mirror for the left side keeps the winding facing +z.
-    const s = (a: number, c: number): [number, number] => (side > 0 ? [a, c] : [-c, -a]);
-    const [e0, e1] = s(0.03, 0.094);
-    mark(side > 0 ? 'eyeR' : 'eyeL', e0, e1, side > 0 ? 0.012 : 0.006, side > 0 ? 0.006 : 0.012, 0.011);
-    const [b0, b1] = s(0.028, 0.104);
+    // Mirrored for the left side with x0 < x1 kept, so the winding faces +z.
+    const span = (inner: number, outer: number): [number, number] => (side > 0 ? [inner, outer] : [-outer, -inner]);
+    const heights = (inner: number, outer: number): [number, number] => (side > 0 ? [inner, outer] : [outer, inner]);
+    const [e0, e1] = span(0.036, 0.108);
+    mark(side > 0 ? 'eyeR' : 'eyeL', e0, e1, ...heights(0.004, -0.004), 0.016);
+    const [b0, b1] = span(0.032, 0.118);
     // Inner end raised: grief, not anger.
-    mark(side > 0 ? 'browR' : 'browL', b0, b1, side > 0 ? 0.064 : 0.05, side > 0 ? 0.05 : 0.064, 0.017);
+    mark(side > 0 ? 'browR' : 'browL', b0, b1, ...heights(0.062, 0.044), 0.022);
   }
-  mark('mouth', -0.036, 0.036, -0.108, -0.108, 0.009);
+  mark('mouth', -0.044, 0.044, -0.116, -0.116, 0.012);
 }
 
 function hair(b: Builder, shape: BodyShape, head: HeadProfile): void {
@@ -620,7 +637,7 @@ function hair(b: Builder, shape: BodyShape, head: HeadProfile): void {
   const style = shape.hair;
   const hairSkin = (p: V3): Skin => blend(PART.head, PART.trunk, smooth(0.72, 0.6, p[1]));
   // Hairline height by angle: front, sides, back (head-centre dy, unscaled).
-  const line: V3 = style === 'curly' ? [0.085, -0.01, -0.11] : style === 'scarf' ? [0.105, -0.2, -0.2] : [0.1, 0.025, -0.105];
+  const line: V3 = style === 'curly' ? [0.105, -0.01, -0.11] : style === 'scarf' ? [0.105, -0.2, -0.2] : [0.11, 0.025, -0.105];
   const hairline = (theta: number): number => {
     const s = Math.sin(theta);
     const [front, sideY, back] = line;
@@ -629,18 +646,18 @@ function hair(b: Builder, shape: BodyShape, head: HeadProfile): void {
   const covered = (theta: number, dy: number): boolean => {
     if (style === 'scarf') {
       const fromFront = Math.abs(Math.atan2(Math.cos(theta), Math.sin(theta)));
-      const inFace = fromFront < 0.95 && dy < 0.105 && dy > -0.17;
+      const inFace = fromFront < 0.95 && dy < 0.11 && dy > -0.17;
       return !inFace;
     }
     return dy >= hairline(theta);
   };
   const thickness = (dy: number): number => {
-    if (style === 'curly') return 0.045 + 0.035 * smooth(-0.05, 0.2, dy);
+    if (style === 'curly') return 0.05 + 0.02 * smooth(-0.05, 0.12, dy);
     if (style === 'scarf') return 0.024;
     return 0.02 + 0.014 * smooth(0.05, 0.2, dy);
   };
   const n = 16;
-  const keys = head.keys.filter((k) => k.dy >= (style === 'scarf' ? -0.188 : -0.115));
+  const keys = head.keys.filter((k) => k.dy >= (style === 'scarf' ? -0.196 : -0.118));
   b.begin(`hair.${style}`, ZONE.hair, true);
   const rows = keys.map((k) => {
     const row: number[] = [];
@@ -663,7 +680,7 @@ function hair(b: Builder, shape: BodyShape, head: HeadProfile): void {
   // Crown apex (smooth) and an underside apex inside the head.
   const lastKey = at(keys, keys.length - 1);
   const crown = head.surface(Math.PI / 2, lastKey.dy, 0);
-  const crownIndex = b.vertex([0, crown[1] + 0.014 + thickness(0.21), (lastKey.zf + lastKey.zb) / 2], rigid(PART.head));
+  const crownIndex = b.vertex([0, crown[1] + 0.014 + thickness(0.21) * 0.5, (lastKey.zf + lastKey.zb) / 2], rigid(PART.head));
   const firstKey = at(keys, 0);
   const underY = HEAD_Y + firstKey.dy * sy - 0.01;
   const underIndex = b.vertex([0, underY, (firstKey.zf + firstKey.zb) / 2], hairSkin([0, underY, 0]));
@@ -671,7 +688,7 @@ function hair(b: Builder, shape: BodyShape, head: HeadProfile): void {
   const low = at(rows, 0);
   for (let k = 0; k < n; k++) {
     b.tri(crownIndex, at(top, k), at(top, (k + 1) % n));
-    b.tri(underIndex, at(low, k), at(low, (k + 1) % n));
+    b.tri(underIndex, at(low, (k + 1) % n), at(low, k));
   }
   b.end();
 
