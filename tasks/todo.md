@@ -229,6 +229,9 @@
   - Scene modules are extracted from the benches (`scenes/witness/witnessScene.ts`, `scenes/earth/earthScene.ts`); the benches are unchanged. The ring gets the event's dead 1:1, with a 64-figure transfer.
   - Uncounted events (D-020): card + quiver + note only, no witness (witness-design Q4 option a, **provisional wording**). Still/number mode: camera cuts, no simulation.
   - Unattended run: `/?event=bhopal-1984&auto=1&perf=1&pump=1` → `window.__appReport` holds the M1 exit numbers.
+  - *First real run 2026-11-03 (GitHub runner, SwiftShader, `cap=30`; cloud-bench run 2):*
+    - The app booted in 1.6 s with no page or GPU errors. It flew orbit → Bhopal ground (eye 1.70 m, level) and ran the witness: 30 of 30 bodies released and promoted, 29 frozen, 20,000 deaths landed, max pile speed 2.42 m/s.
+    - It hit the 2,400 s wall budget at sim t=131 s, so aftermath, transfer and ascent are not yet reached. Rerun with a 2 h budget requested on 2026-11-10 (`tools/cloud/ci-request.json`).
   - **First GPU check:** does the pile draw in the right place (three-avbd `BodyMesh` under a transformed parent)?
   - **16 open questions** in `tasks/m1-thread-2026-11-03.md`. Among them: camera timings; whether "visited" adds to the ring; the ×60 ring time; a night-lit stage (Bhopal was at night); the stage pop at 30 km; the Play affordance.
 - [ ] **M1 exit:** one unbroken Bhopal run, from orbital to tombstone to ground to pile to ring to orbital. 500 bodies, perf HUD numbers recorded, committed and tagged `m1-thread`.
@@ -237,6 +240,12 @@
 - `node tools/cloud/run-bench.mjs <bench> --query "..." [--cache <dir>]`. Docs, flags and outputs (result.json, console.log, final.png) in `tasks/cloud-harness.md`.
   - Needs Chromium flags `--use-angle=swiftshader --enable-unsafe-swiftshader`, or the device is lost on the first canvas draw.
   - CPU-only (4 cores): absolute ms are not GPU numbers, only relative ones mean anything. At 500 ragdolls the gate runs ~1.2–2 s/step, so cloud runs use the gate's new `?ragdolls=`/`?wave=` (also `?render=0`, `__gateBooted`, a snapshot on every phase change).
+- **Pages that import Rapier** (witness bench, the app) can't be served here (no npm). For those, `.github/workflows/cloud-bench.yml` runs the same harness on a GitHub runner against `vite`. Trigger it by editing and pushing `tools/cloud/ci-request.json` (`{bench, query, timeout}`); results go in the run log summary and the `bench-out` artifact. `run-bench.mjs --url` points the harness at any running server.
+- **Shell (M1.1e) first run, 40 + 10 ragdolls, `?shell=1&render=0`:**
+  - settle PASS; all 40 shelled (out of the solver, drawn from records); ms/step 139–153 → 41 (SwiftShader).
+  - The wave re-promoted 34 ragdolls (max lift 1.16 m), then re-shelled 50; compression PASS (trivially: shelled bodies don't compress). No errors.
+  - Found and fixed a hang: with nothing active, the poke never resolved; it now records SKIPPED.
+- **Ring bench smoke** (`?visited=10`): boots clean. Legend: 317,819 deaths = 1.3% of a ring; at orbit 1 figure = 1 M deaths, so the ring is one figure (honest, and nearly invisible: ring Q2).
 - **First cloud results (100 + 20 ragdolls, not the 500 + 100 verdicts):**
   - Freeze off: settle PASS at t=22.5, poke PASS, **compression FAIL** (maxSpeed 1.48 > 1). Recheck at full size on a GPU.
   - Freeze on: all PASS, but compression is trivial (frozen bodies don't compress).
