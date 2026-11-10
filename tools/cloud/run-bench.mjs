@@ -49,7 +49,7 @@ const GPU_PROBE = `(() => {
     const id = ++self.__harnessGpu.devices;
     device.lost.then((info) => {
       self.__harnessGpu.lost.push({ id, reason: info.reason, message: info.message });
-      console.error('[harness-gpu] device ' + id + ' LOST: reason=' + info.reason + ' message=' + info.message);
+      console[info.reason === 'destroyed' ? 'info' : 'error']('[harness-gpu] device ' + id + ' LOST: reason=' + info.reason + ' message=' + info.message);
     });
     device.addEventListener('uncapturederror', (e) => {
       const m = e.error && e.error.message;
@@ -354,7 +354,8 @@ async function main() {
     await shot('final.png');
     result.gpu = await evaluate('window.__harnessGpu ?? null', 30_000).catch(() => null);
 
-    const lost = result.gpu?.lost?.length > 0;
+    // A device the page destroyed itself (the app's capability probe does) is not a loss.
+    const lost = (result.gpu?.lost ?? []).some((l) => l.reason !== 'destroyed');
     if (!result.booted || result.bootError) { result.outcome = 'boot-failed'; exitCode = 1; }
     else if (result.pageErrors.length || lost) { result.outcome = lost ? 'device-lost' : 'page-error'; exitCode = 1; }
     else if (result.timedOut) { result.outcome = 'timeout'; exitCode = 2; }
