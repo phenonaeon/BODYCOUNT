@@ -1,0 +1,242 @@
+// Hero body bench (M2 draft): the procedural body under the ink pipeline, off the
+// pile, the witness and the app. Dev-only page (/src/dev/body/index.html).
+//   - a line-up of 8 varied people in the ragdoll's rest pose (upright)
+//   - 4 people in key poses on the ground, two with D-019 over-flexion
+// Every body is skinned to 10 part poses in a buffer laid out as three-avbd's
+// body records, so this is the path the solver's buffer will drive.
+// ?view=lineup|posed|close|threequarter|silhouette  ?ink=pile (pile line colour)
+// ?inkview=final|edges|normal|depth|id   keys 1-5 switch the ink view.
+// window.__body: view(name) resolves once frames of that view have rendered.
+
+import * as THREE from 'three';
+import { WebGPURenderer } from 'three/webgpu';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createInkPipeline, setInkId, type InkView } from '../../render/ink';
+import { createToonMaterial, createToonRamp } from '../../render/toon';
+import { syncViewport } from '../../render/viewport';
+import { advanceNodeFrame, readCanvasPixels, type PixelRect } from '../capture';
+import { BODIES_PER_RAGDOLL, type V3 } from '../../physics/avbd/ragdollShape.ts';
+import { buildBodyGeometry, type BodyGeometryData } from '../../render/body/bodyGeometry.ts';
+import { HeroBodyMesh, PoseBuffer } from '../../render/body/bodyMesh.ts';
+import { IDENTITY, KEY_POSES, lowestY, posePerson, skinPositions, type PartPoses } from '../../render/body/bodyPose.ts';
+import { ZONE_COUNT, personWithVariant, type Person } from '../../render/body/bodyVariation.ts';
+
+type ViewName = 'lineup' | 'posed' | 'close' | 'threequarter' | 'silhouette';
+const VIEW_NAMES: readonly ViewName[] = ['lineup', 'posed', 'close', 'threequarter', 'silhouette'];
+
+declare global {
+  interface Window {
+    __body?: {
+      ready: boolean;
+      views: readonly ViewName[];
+      /** Switches the camera (and silhouette paint) and resolves after `frames` frames. */
+      view: (name: ViewName, frames?: number) => Promise<string>;
+      setInkView: (view: InkView) => void;
+      stats: () => BenchStats;
+      capture: (rect: PixelRect) => Promise<Uint8Array>;
+      project: (p: [number, number, number]) => [number, number];
+    };
+    __bodyBootError?: string;
+  }
+}
+
+interface BenchStats {
+  bodies: number;
+  draws: number;
+  trianglesPerBody: { min: number; max: number; mean: number };
+  vertices: { min: number; max: number };
+  frame: number;
+  drawCalls: number;
+  people: { seed: number; variant: number; top: string; bottom: string; hair: string; scale: number; tris: number }[];
+}
+
+const PAPER = 0xe9e2d0;
+const GROUND = 0xcfc5ab;
+const LINEUP = 8;
+const SPACING = 1.45;
+/** The posed row stands apart from the line-up, so each view frames one group. */
+const POSED_X = 20;
+const POSED_Z = 0;
+
+interface Placed {
+  person: Person;
+  data: BodyGeometryData;
+  poses: PartPoses;
+  mesh: HeroBodyMesh;
+}
+
+async function main(): Promise<void> {
+  const params = new URLSearchParams(location.search);
+  const renderer = new WebGPURenderer({ antialias: false });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  document.body.appendChild(renderer.domElement);
+  await renderer.init();
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(PAPER);
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(4, 8, 6);
+  scene.add(sun, new THREE.AmbientLight(0xffffff, 0.6));
+
+  const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 200);
+  const orbit = new OrbitControls(camera, renderer.domElement);
+
+  const ramp = createToonRamp();
+  const groundMaterial = createToonMaterial(GROUND, ramp);
+  setInkId(groundMaterial, 4000);
+  scene.add(new THREE.Mesh(new THREE.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), groundMaterial));
+
+  // People: the line-up wears variants 0..7, the posed row 8..11, so the bench
+  // shows 12 of the 16 shapes; seeds pick height and palette.
+  const people: Person[] = [];
+  for (let i = 0; i < LINEUP + KEY_POSES.length; i++) people.push(personWithVariant(101 + i * 7, i));
+  const pose = new PoseBuffer(people.length * BODIES_PER_RAGDOLL);
+  const hero = params.get('ink') !== 'pile';
+  const placed: Placed[] = people.map((person, i) => {
+    const data = buildBodyGeometry(person.shape);
+    let poses: PartPoses;
+    if (i < LINEUP) {
+      // Upright: the soles (-1.94 m below the trunk centre at unit scale) on the ground.
+      const x = (i - (LINEUP - 1) / 2) * SPACING;
+      poses = posePerson([x, 1.94 * person.scale, 0], IDENTITY, [], person.scale);
+    } else {
+      const key = KEY_POSES[i - LINEUP];
+      if (!key) throw new Error('bench: missing key pose');
+      const x = POSED_X + (i - LINEUP - (KEY_POSES.length - 1) / 2) * 3.2;
+      const trial = posePerson([x, 0, POSED_Z], key.rotation, key.turns, person.scale);
+      const drop = lowestY(skinPositions(data, trial, person.scale));
+      poses = posePerson([x, -drop, POSED_Z], key.rotation, key.turns, person.scale);
+    }
+    pose.setPerson(i * BODIES_PER_RAGDOLL, poses);
+    const mesh = new HeroBodyMesh(data, pose.layout, { capacity: 1, ramp, hero });
+    mesh.setInstance(0, {
+      records: Array.from({ length: BODIES_PER_RAGDOLL }, (_, k) => i * BODIES_PER_RAGDOLL + k),
+      scale: person.scale,
+      inkId: i + 1,
+      palette: person.palette,
+    });
+    scene.add(mesh);
+    return { person, data, poses, mesh };
+  });
+
+  const ink = createInkPipeline(renderer, scene, camera, { fullWidthDistance: 30 });
+  const initialInk = params.get('inkview') as InkView | null;
+  if (initialInk) ink.setView(initialInk);
+  const inkKeys: Record<string, InkView> = { Digit1: 'final', Digit2: 'edges', Digit3: 'normal', Digit4: 'depth', Digit5: 'id' };
+  window.addEventListener('keydown', (e) => {
+    const v = inkKeys[e.code];
+    if (v) ink.setView(v);
+  });
+
+  const centreOf = (i: number): V3 => {
+    const p = placed[i]?.poses.position[0];
+    return p ? [p[0], p[1], p[2]] : [0, 0, 0];
+  };
+  const cameraFor = (name: ViewName): { eye: V3; target: V3 } => {
+    switch (name) {
+      case 'posed':
+        return { eye: [POSED_X, 8.5, POSED_Z + 10.5], target: [POSED_X, 0.2, POSED_Z] };
+      case 'close': {
+        const c = centreOf(2);
+        return { eye: [c[0], 3.0, 4.6], target: [c[0], 2.55, 0] };
+      }
+      case 'threequarter':
+        return { eye: [9.5, 3.2, 10.5], target: [0, 1.5, 0] };
+      case 'lineup':
+      case 'silhouette':
+        return { eye: [0, 2.2, 15.5], target: [0, 1.55, 0] };
+    }
+  };
+  const black = Array.from({ length: ZONE_COUNT }, () => 0x000000);
+  let frame = 0;
+  let current: ViewName = 'lineup';
+  const applyView = (name: ViewName): void => {
+    current = name;
+    const { eye, target } = cameraFor(name);
+    camera.position.set(...eye);
+    orbit.target.set(...target);
+    orbit.update();
+    for (const p of placed) p.mesh.paint(0, name === 'silhouette' ? black : p.person.palette);
+  };
+  const requested = params.get('view') as ViewName | null;
+  applyView(requested && VIEW_NAMES.includes(requested) ? requested : 'lineup');
+
+  const triangles = placed.map((p) => p.data.triangleCount);
+  const stats = (): BenchStats => ({
+    bodies: placed.length,
+    draws: placed.length,
+    trianglesPerBody: {
+      min: Math.min(...triangles),
+      max: Math.max(...triangles),
+      mean: Math.round(triangles.reduce((a, b) => a + b, 0) / triangles.length),
+    },
+    vertices: { min: Math.min(...placed.map((p) => p.data.vertexCount)), max: Math.max(...placed.map((p) => p.data.vertexCount)) },
+    frame,
+    drawCalls: renderer.info.render.drawCalls,
+    people: placed.map((p) => ({
+      seed: p.person.seed,
+      variant: p.person.variant,
+      top: p.person.shape.top,
+      bottom: p.person.shape.top === 'dress' ? '(dress)' : p.person.shape.bottom,
+      hair: p.person.shape.hair,
+      scale: Math.round(p.person.scale * 1000) / 1000,
+      tris: p.data.triangleCount,
+    })),
+  });
+
+  const hud = document.getElementById('body-hud');
+  const waiters: { until: number; resolve: (v: string) => void }[] = [];
+  let lastHud = performance.now();
+  let fps = 0;
+  window.__body = {
+    ready: false,
+    views: VIEW_NAMES,
+    view: (name, frames = 3) => {
+      applyView(name);
+      return new Promise((resolve) => waiters.push({ until: frame + frames, resolve }));
+    },
+    setInkView: ink.setView,
+    stats,
+    capture: (rect) => {
+      advanceNodeFrame(renderer);
+      syncViewport(renderer, camera);
+      ink.render();
+      return readCanvasPixels(renderer, rect);
+    },
+    project: (p) => {
+      const v = new THREE.Vector3(...p).project(camera);
+      return [Math.round((v.x * 0.5 + 0.5) * renderer.domElement.width), Math.round((0.5 - v.y * 0.5) * renderer.domElement.height)];
+    },
+  };
+
+  void renderer.setAnimationLoop(() => {
+    syncViewport(renderer, camera);
+    orbit.update();
+    ink.render();
+    frame++;
+    const now = performance.now();
+    fps = fps * 0.8 + (1000 / Math.max(1, now - lastHud)) * 0.2;
+    lastHud = now;
+    if (hud && frame % 10 === 1) {
+      const s = stats();
+      hud.textContent = `hero body bench — ${current}\n${s.bodies} bodies · ${s.trianglesPerBody.min}–${s.trianglesPerBody.max} tris/body · ${s.draws} body draws (${s.drawCalls} draw calls) · ${fps.toFixed(1)} fps`;
+    }
+    for (let i = waiters.length - 1; i >= 0; i--) {
+      const w = waiters[i];
+      if (w && frame >= w.until) {
+        waiters.splice(i, 1);
+        w.resolve(current);
+      }
+    }
+    if (window.__body) window.__body.ready = true;
+  });
+}
+
+main().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  window.__bodyBootError = message;
+  const hud = document.getElementById('body-hud');
+  if (hud) hud.textContent = `BOOT FAILED: ${message}`;
+  console.error(err);
+});
