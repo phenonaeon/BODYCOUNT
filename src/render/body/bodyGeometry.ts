@@ -15,6 +15,9 @@
 // Each vertex carries two part indices and the first one's weight; a part's
 // transform moves the vertex by its offset from that part's rest centre
 // (skinLocalA/B), so the solver's part poses drive the mesh with no bind matrices.
+// A vertex blended across a joint turns about that joint by the blend of the two
+// rotations (skinArm is its rest offset from the joint): a bend keeps its radius,
+// where blending the two positions would pinch an elbow flat at D-019's angles.
 // Scale: the physics ragdoll is ~3.0 m head to toe (webphysics sizes); the mesh is
 // built to fill those boxes so render and physics agree.
 
@@ -50,6 +53,11 @@ export interface BodyGeometryData {
   /** Rest offset from part A's / part B's rest centre (rest rotations are identity). */
   skinLocalA: Float32Array;
   skinLocalB: Float32Array;
+  /**
+   * Rest offset from the joint between part A and part B; zero for rigid vertices
+   * and for a pair with no joint (a skirt across both thighs), which blends positions.
+   */
+  skinArm: Float32Array;
   /** Palette zone per vertex (ZONE). Constant over every triangle. */
   zone: Float32Array;
   index: Uint16Array;
@@ -81,6 +89,17 @@ const HEAD_Y = offset(PART.head)[1];
 /** Where the forearm box ends: the hand may pass it by a few cm (open question 3). */
 export const HAND_END_Y = offset(PART.forearmL)[1] - ARM_HALF[1];
 
+/** Rest position (body frame) of the ragdoll joint between two parts, if there is one. */
+export function jointBetween(a: number, b: number): V3 | null {
+  for (const j of [NECK_JOINT, ...LIMB_JOINTS]) {
+    if ((j.a === a && j.b === b) || (j.a === b && j.b === a)) {
+      const o = offset(j.a);
+      return [o[0] + j.anchorA[0], o[1] + j.anchorA[1], o[2] + j.anchorA[2]];
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Small helpers.
 
@@ -94,6 +113,8 @@ const smooth = (e0: number, e1: number, x: number): number => {
   const t = clamp01((x - e0) / (e1 - e0));
   return t * t * (3 - 2 * t);
 };
+/** Linear step from e0 to e1 (either order): even turns across the rings of an elbow or knee. */
+const ramp = (e0: number, e1: number, x: number): number => clamp01((x - e0) / (e1 - e0));
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 /** Superellipse coordinate: sign(c)·|c|^(2/p). p = 2 is an ellipse, larger is squarer. */
 const sup = (c: number, p: number): number => Math.sign(c) * Math.abs(c) ** (2 / p);
@@ -413,16 +434,18 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
       { y: SHOULDER_Y - 0.03, rx: 0.112 * D, rz: 0.112 * D, cx: -0.032 },
       { y: SHOULDER_Y - 0.1, rx: mix(0.108 * D, 0.104 * L, 0.5), rz: 0.108 * mix(D, L, 0.5), cx: -0.018 },
       { y: SHOULDER_Y - 0.24, rx: 0.098 * L, rz: 0.104 * L, cx: -0.006 },
-      { y: ELBOW_Y + 0.12, rx: 0.086 * L, rz: 0.09 * L, cx: 0.004 },
+      // Three rings across the elbow, so a fold turns in steps and stays round.
+      { y: ELBOW_Y + 0.055, rx: 0.083 * L, rz: 0.086 * L, cx: 0.007 },
       { y: ELBOW_Y, rx: 0.08 * L, rz: 0.082 * L, cx: 0.01 },
-      { y: ELBOW_Y - 0.09, rx: 0.086 * L, rz: 0.09 * L, cx: 0.01, cz: 0.006 },
+      { y: ELBOW_Y - 0.055, rx: 0.084 * L, rz: 0.088 * L, cx: 0.01, cz: 0.004 },
+      { y: ELBOW_Y - 0.13, rx: 0.084 * L, rz: 0.088 * L, cx: 0.012, cz: 0.007 },
       { y: ELBOW_Y - 0.26, rx: 0.068 * L, rz: 0.074 * L, cx: 0.018, cz: 0.01 },
       { y: WRIST_Y, rx: 0.052 * L, rz: 0.06 * L, cx: 0.024, cz: 0.014 },
     ];
     const armSkin = (p: V3): Skin => {
       const y = p[1];
-      if (y > ELBOW_Y + 0.06) return blend(upper, PART.trunk, 0.45 * smooth(SHOULDER_Y - 0.06, SHOULDER_Y + 0.07, y));
-      return blend(upper, fore, smooth(ELBOW_Y + 0.05, ELBOW_Y - 0.05, y));
+      if (y > ELBOW_Y + 0.09) return blend(upper, PART.trunk, 0.45 * smooth(SHOULDER_Y - 0.06, SHOULDER_Y + 0.07, y));
+      return blend(upper, fore, ramp(ELBOW_Y + 0.08, ELBOW_Y - 0.08, y));
     };
     const topY = SHOULDER_Y + 0.055;
     const spans: Span[] = shape.top === 'tee'
@@ -444,7 +467,7 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
       { y: WRIST_Y - 0.185, rx: 0.032 * H, rz: 0.058 * H, cx: 0.024, cz: 0.032 },
     ];
     limb(b, `hand${side < 0 ? 'L' : 'R'}`, hand, [{ from: WRIST_Y + 0.04, to: WRIST_Y - 0.185, zone: ZONE.skin, inflate: 0, start: 'smooth', end: 'smooth' }],
-      SHOULDER_X, side, 8, () => rigid(fore), 0.025);
+      SHOULDER_X, side, 6, () => rigid(fore), 0.025);
   }
 
   // --- Legs and feet. --------------------------------------------------------
@@ -458,9 +481,9 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
       { y: HIP_Y, rx: 0.152 * Hm, rz: 0.146 * Hm, cx: -0.004 },
       { y: HIP_Y - 0.2, rx: 0.144 * L, rz: 0.15 * L, cx: -0.008 },
       { y: HIP_Y - 0.45, rx: 0.126 * L, rz: 0.132 * L, cx: -0.014 },
-      { y: KNEE_Y + 0.13, rx: 0.108 * L, rz: 0.112 * L, cx: -0.016 },
+      { y: KNEE_Y + 0.07, rx: 0.103 * L, rz: 0.108 * L, cx: -0.016, cz: 0.004 },
       { y: KNEE_Y, rx: 0.098 * L, rz: 0.104 * L, cx: -0.016, cz: 0.008 },
-      { y: KNEE_Y - 0.12, rx: 0.1 * L, rz: 0.11 * L, cx: -0.014, cz: -0.012 },
+      { y: KNEE_Y - 0.07, rx: 0.098 * L, rz: 0.106 * L, cx: -0.015, cz: -0.004 },
       { y: KNEE_Y - 0.25, rx: 0.098 * L, rz: 0.11 * L, cx: -0.012, cz: -0.02 },
       { y: KNEE_Y - 0.45, rx: 0.074 * L, rz: 0.078 * L, cx: -0.012, cz: -0.01 },
       { y: ANKLE_Y, rx: 0.06 * L, rz: 0.064 * L, cx: -0.012 },
@@ -468,8 +491,8 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
     ];
     const legSkin = (p: V3): Skin => {
       const y = p[1];
-      if (y > KNEE_Y + 0.06) return blend(PART.trunk, thigh, smooth(HIP_Y + 0.12, HIP_Y - 0.1, y));
-      return blend(thigh, shin, smooth(KNEE_Y + 0.05, KNEE_Y - 0.05, y));
+      if (y > KNEE_Y + 0.11) return blend(PART.trunk, thigh, smooth(HIP_Y + 0.12, HIP_Y - 0.1, y));
+      return blend(thigh, shin, ramp(KNEE_Y + 0.1, KNEE_Y - 0.1, y));
     };
     const topY = HIP_Y + 0.13;
     const bottomY = ANKLE_Y - 0.07;
@@ -484,7 +507,7 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
             { from: KNEE_Y + 0.24, to: bottomY, zone: ZONE.skin, inflate: 0, start: 'smooth', end: 'smooth' },
           ]
         : [{ from: topY, to: bottomY, zone: ZONE.skin, inflate: 0, start: 'smooth', end: 'smooth' }];
-    limb(b, `leg${side < 0 ? 'L' : 'R'}`, keys, spans, HIP_X, side, 10, legSkin, 0.02);
+    limb(b, `leg${side < 0 ? 'L' : 'R'}`, keys, spans, HIP_X, side, 8, legSkin, 0.02);
 
     const fx = side * (HIP_X - 0.01);
     const foot = (t: number, ru: number, top: number, low: number, lift: number): Ring =>
@@ -496,9 +519,8 @@ export function buildBodyGeometry(shape: BodyShape): BodyGeometryData {
       rings: [
         foot(-0.095, 0.042 + g, 0.045 + g, 0.036, 0.04),
         foot(-0.06, 0.058 + g, 0.085 + g, 0.052, 0.054),
-        foot(0.03, 0.066 + g, 0.066 + g, 0.046, 0.046),
-        foot(0.12, 0.07 + g, 0.044 + g, 0.036, 0.036),
-        foot(0.185, 0.058 + g, 0.032 + g, 0.028, 0.028),
+        foot(0.05, 0.068 + g, 0.062 + g, 0.044, 0.044),
+        foot(0.175, 0.062 + g, 0.034 + g, 0.03, 0.03),
       ],
     });
   }
@@ -764,6 +786,7 @@ function finish(b: Builder): BodyGeometryData {
   const skinWeight = new Float32Array(vertexCount);
   const skinLocalA = new Float32Array(vertexCount * 3);
   const skinLocalB = new Float32Array(vertexCount * 3);
+  const skinArm = new Float32Array(vertexCount * 3);
   for (let i = 0; i < vertexCount; i++) {
     const a = b.skin[3 * i] ?? 0;
     const c = b.skin[3 * i + 1] ?? 0;
@@ -777,6 +800,8 @@ function finish(b: Builder): BodyGeometryData {
       skinLocalA[3 * i + k] = p - (oa[k] ?? 0);
       skinLocalB[3 * i + k] = p - (oc[k] ?? 0);
     }
+    const pivot = a === c ? null : jointBetween(a, c);
+    if (pivot) for (let k = 0; k < 3; k++) skinArm[3 * i + k] = (b.pos[3 * i + k] ?? 0) - (pivot[k] ?? 0);
   }
   return {
     vertexCount,
@@ -787,6 +812,7 @@ function finish(b: Builder): BodyGeometryData {
     skinWeight,
     skinLocalA,
     skinLocalB,
+    skinArm,
     zone: new Float32Array(b.zone),
     index: new Uint16Array(b.index),
     pieces: b.pieces,

@@ -1,10 +1,13 @@
 // Hero body bench (M2 draft): the procedural body under the ink pipeline, off the
 // pile, the witness and the app. Dev-only page (/src/dev/body/index.html).
 //   - a line-up of 8 varied people in the ragdoll's rest pose (upright)
-//   - 4 people in key poses on the ground, two with D-019 over-flexion
+//   - 4 people in key poses on the ground, with D-019 over-flexion
+//   - a standing crowd of 48 drawn by seed from the 16 variants (?crowd=N)
+// One instanced draw per variant, so the HUD's body draws stay at 16 or fewer.
 // Every body is skinned to 10 part poses in a buffer laid out as three-avbd's
 // body records, so this is the path the solver's buffer will drive.
-// ?view=lineup|posed|close|threequarter|silhouette  ?ink=pile (pile line colour)
+// ?view=lineup|posed|close|threequarter|silhouette|crowd  ?ink=pile (pile line colour)
+// ?inkwidth=px (line half-width)
 // ?inkview=final|edges|normal|depth|id   keys 1-5 switch the ink view.
 // window.__body: view(name) resolves once frames of that view have rendered.
 
@@ -18,11 +21,11 @@ import { advanceNodeFrame, readCanvasPixels, type PixelRect } from '../capture';
 import { BODIES_PER_RAGDOLL, type V3 } from '../../physics/avbd/ragdollShape.ts';
 import { buildBodyGeometry, type BodyGeometryData } from '../../render/body/bodyGeometry.ts';
 import { HeroBodyMesh, PoseBuffer } from '../../render/body/bodyMesh.ts';
-import { IDENTITY, KEY_POSES, lowestY, posePerson, skinPositions, type PartPoses } from '../../render/body/bodyPose.ts';
-import { ZONE_COUNT, personWithVariant, type Person } from '../../render/body/bodyVariation.ts';
+import { IDENTITY, KEY_POSES, euler, lowestY, posePerson, skinPositions, type PartPoses } from '../../render/body/bodyPose.ts';
+import { ZONE_COUNT, hash, personFromSeed, personWithVariant, rng, variantShape, type Person } from '../../render/body/bodyVariation.ts';
 
-type ViewName = 'lineup' | 'posed' | 'close' | 'threequarter' | 'silhouette';
-const VIEW_NAMES: readonly ViewName[] = ['lineup', 'posed', 'close', 'threequarter', 'silhouette'];
+type ViewName = 'lineup' | 'posed' | 'close' | 'threequarter' | 'silhouette' | 'crowd';
+const VIEW_NAMES: readonly ViewName[] = ['lineup', 'posed', 'close', 'threequarter', 'silhouette', 'crowd'];
 
 declare global {
   interface Window {
@@ -49,6 +52,7 @@ interface BenchStats {
   vertices: { min: number; max: number };
   frame: number;
   drawCalls: number;
+  /** The line-up and the posed row (the crowd is left out). */
   people: { seed: number; variant: number; top: string; bottom: string; hair: string; scale: number; tris: number }[];
 }
 
@@ -59,12 +63,18 @@ const SPACING = 1.32;
 /** The posed row stands apart from the line-up, so each view frames one group. */
 const POSED_X = 20;
 const POSED_Z = 0;
+/** A standing crowd drawn from all 16 variants (instanced: one draw per variant). ?crowd=0 drops it. */
+const CROWD_X = -30;
+const CROWD_COLUMNS = 8;
+const CROWD_DEFAULT = 48;
 
 interface Placed {
   person: Person;
   data: BodyGeometryData;
   poses: PartPoses;
   mesh: HeroBodyMesh;
+  /** This person's instance in `mesh`. */
+  instance: number;
 }
 
 async function main(): Promise<void> {
@@ -96,36 +106,57 @@ async function main(): Promise<void> {
   setInkId(backdropMaterial, 4001, { hero });
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(95, 24, 12), backdropMaterial));
 
-  // People: the line-up wears variants 0..7, the posed row 8..11, so the bench
-  // shows 12 of the 16 shapes; seeds pick height and palette.
+  // People: the line-up wears variants 0..7 and the posed row 8..11, so those two
+  // groups show 12 of the 16 shapes; the crowd draws its variants by seed. Seeds
+  // pick height and palette. One mesh per variant, one instance per person.
+  const crowdParam = Number.parseInt(params.get('crowd') ?? '', 10);
+  const crowdCount = Number.isFinite(crowdParam) ? Math.max(0, crowdParam) : CROWD_DEFAULT;
   const people: Person[] = [];
   for (let i = 0; i < LINEUP + KEY_POSES.length; i++) people.push(personWithVariant(101 + i * 7, i));
+  for (let i = 0; i < crowdCount; i++) people.push(personFromSeed(1000 + i));
   const pose = new PoseBuffer(people.length * BODIES_PER_RAGDOLL);
+  const perVariant = new Map<number, number>();
+  for (const p of people) perVariant.set(p.variant, (perVariant.get(p.variant) ?? 0) + 1);
+  const variants = new Map<number, { data: BodyGeometryData; mesh: HeroBodyMesh }>();
+  for (const [variant, count] of perVariant) {
+    const data = buildBodyGeometry(variantShape(variant));
+    const mesh = new HeroBodyMesh(data, pose.layout, { capacity: count, ramp, hero });
+    variants.set(variant, { data, mesh });
+    scene.add(mesh);
+  }
   const placed: Placed[] = people.map((person, i) => {
-    const data = buildBodyGeometry(person.shape);
+    const drawn = variants.get(person.variant);
+    if (!drawn) throw new Error('bench: variant has no mesh');
+    const { data, mesh } = drawn;
     let poses: PartPoses;
     if (i < LINEUP) {
       // Upright: the soles (-1.94 m below the trunk centre at unit scale) on the ground.
       const x = (i - (LINEUP - 1) / 2) * SPACING;
       poses = posePerson([x, 1.94 * person.scale, 0], IDENTITY, [], person.scale);
-    } else {
+    } else if (i < LINEUP + KEY_POSES.length) {
       const key = KEY_POSES[i - LINEUP];
       if (!key) throw new Error('bench: missing key pose');
-      const x = POSED_X + (i - LINEUP - (KEY_POSES.length - 1) / 2) * 3.2;
+      const x = POSED_X + (i - LINEUP - (KEY_POSES.length - 1) / 2) * 3.1;
       const trial = posePerson([x, 0, POSED_Z], key.rotation, key.turns, person.scale);
       const drop = lowestY(skinPositions(data, trial, person.scale));
       poses = posePerson([x, -drop, POSED_Z], key.rotation, key.turns, person.scale);
+    } else {
+      // The crowd: rest pose, each turned a little (orientation masks repeats, research §3).
+      const c = i - LINEUP - KEY_POSES.length;
+      const r = rng(hash(0xc0de, person.seed));
+      const x = CROWD_X + ((c % CROWD_COLUMNS) - (CROWD_COLUMNS - 1) / 2) * 1.3 + (r() - 0.5) * 0.3;
+      const z = -Math.floor(c / CROWD_COLUMNS) * 1.5 + (r() - 0.5) * 0.4;
+      poses = posePerson([x, 1.94 * person.scale, z], euler(0, (r() - 0.5) * 70), [], person.scale);
     }
     pose.setPerson(i * BODIES_PER_RAGDOLL, poses);
-    const mesh = new HeroBodyMesh(data, pose.layout, { capacity: 1, ramp, hero });
-    mesh.setInstance(0, {
+    const instance = mesh.instances;
+    mesh.setInstance(instance, {
       records: Array.from({ length: BODIES_PER_RAGDOLL }, (_, k) => i * BODIES_PER_RAGDOLL + k),
       scale: person.scale,
       inkId: i + 1,
       palette: person.palette,
     });
-    scene.add(mesh);
-    return { person, data, poses, mesh };
+    return { person, data, poses, mesh, instance };
   });
 
   // ?inkwidth= overrides the line half-width in pixels (ink.ts default 1.25, the gate's).
@@ -146,13 +177,15 @@ async function main(): Promise<void> {
   const cameraFor = (name: ViewName): { eye: V3; target: V3 } => {
     switch (name) {
       case 'posed':
-        return { eye: [POSED_X, 8.5, POSED_Z + 10.5], target: [POSED_X, 0.2, POSED_Z] };
+        return { eye: [POSED_X, 6.6, POSED_Z + 9.6], target: [POSED_X, 0.4, POSED_Z] };
       case 'close': {
         const c = centreOf(2);
         return { eye: [c[0], 3.0, 4.6], target: [c[0], 2.55, 0] };
       }
       case 'threequarter':
         return { eye: [8.2, 3.0, 9.2], target: [0, 1.5, 0] };
+      case 'crowd':
+        return { eye: [CROWD_X, 5.2, 11.5], target: [CROWD_X, 1.2, -3] };
       case 'lineup':
       case 'silhouette':
         return { eye: [0, 2.1, 10.6], target: [0, 1.6, 0] };
@@ -161,12 +194,12 @@ async function main(): Promise<void> {
   const black = Array.from({ length: ZONE_COUNT }, () => 0x000000);
   let frame = 0;
   let fps = 0;
-  let current: ViewName = 'lineup';
+  let current: ViewName | 'free' = 'lineup';
   const hud = document.getElementById('body-hud');
   const triangles = placed.map((p) => p.data.triangleCount);
   const writeHud = (): void => {
     if (!hud) return;
-    hud.textContent = `hero body bench — ${current}\n${placed.length} bodies · ${Math.min(...triangles)}–${Math.max(...triangles)} tris/body · ${placed.length} body draws (${renderer.info.render.drawCalls} draw calls) · ${fps.toFixed(1)} fps`;
+    hud.textContent = `hero body bench — ${current}\n${placed.length} bodies · ${Math.min(...triangles)}–${Math.max(...triangles)} tris/body · ${variants.size} body draws (${renderer.info.render.drawCalls} draw calls) · ${fps.toFixed(1)} fps`;
   };
   const applyView = (name: ViewName): void => {
     current = name;
@@ -174,14 +207,14 @@ async function main(): Promise<void> {
     camera.position.set(...eye);
     orbit.target.set(...target);
     orbit.update();
-    for (const p of placed) p.mesh.paint(0, name === 'silhouette' ? black : p.person.palette);
+    for (const p of placed) p.mesh.paint(p.instance, name === 'silhouette' ? black : p.person.palette);
     writeHud();
   };
   const requested = params.get('view') as ViewName | null;
   applyView(requested && VIEW_NAMES.includes(requested) ? requested : 'lineup');
   const stats = (): BenchStats => ({
     bodies: placed.length,
-    draws: placed.length,
+    draws: variants.size,
     trianglesPerBody: {
       min: Math.min(...triangles),
       max: Math.max(...triangles),
@@ -190,7 +223,7 @@ async function main(): Promise<void> {
     vertices: { min: Math.min(...placed.map((p) => p.data.vertexCount)), max: Math.max(...placed.map((p) => p.data.vertexCount)) },
     frame,
     drawCalls: renderer.info.render.drawCalls,
-    people: placed.map((p) => ({
+    people: placed.slice(0, LINEUP + KEY_POSES.length).map((p) => ({
       seed: p.person.seed,
       variant: p.person.variant,
       top: p.person.shape.top,
@@ -211,6 +244,8 @@ async function main(): Promise<void> {
       return new Promise((resolve) => waiters.push({ until: frame + frames, resolve }));
     },
     look: (eye, target, frames = 3) => {
+      current = 'free';
+      writeHud();
       camera.position.set(...eye);
       orbit.target.set(...target);
       orbit.update();

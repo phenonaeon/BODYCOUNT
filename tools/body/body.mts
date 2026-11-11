@@ -6,7 +6,7 @@ import {
   ARM_HALF, BODIES_PER_RAGDOLL, HEAD_RADIUS, LEG_HALF, LIMB_JOINTS, NECK_JOINT, PART_OFFSETS, RAGDOLL_PARTS, TRUNK_HALF,
   type V3,
 } from '../../src/physics/avbd/ragdollShape.ts';
-import { PART, buildBodyGeometry, type BodyGeometryData } from '../../src/render/body/bodyGeometry.ts';
+import { PART, buildBodyGeometry, jointBetween, type BodyGeometryData } from '../../src/render/body/bodyGeometry.ts';
 import { KEY_POSES, PART_PARENT, euler, posePerson, qrotate, restPoses, skinPositions } from '../../src/render/body/bodyPose.ts';
 import {
   BODY_VARIANTS, HAIR_STYLES, HEIGHT_RANGE, TOP_STYLES, ZONE, ZONE_COUNT, personFromSeed, personWithVariant, variantShape,
@@ -116,6 +116,7 @@ for (const j of [NECK_JOINT, ...LIMB_JOINTS]) adjacent.add(`${Math.min(j.a, j.b)
   let badWeight = 0;
   let badPair = 0;
   let badLocal = 0;
+  let badArm = 0;
   let blended = 0;
   let total = 0;
   const usedParts = new Set<number>();
@@ -141,12 +142,18 @@ for (const j of [NECK_JOINT, ...LIMB_JOINTS]) adjacent.add(`${Math.min(j.a, j.b)
         if (Math.abs((g.skinLocalA[3 * i + k] ?? NaN) - ((p[k] ?? 0) - (oa[k] ?? 0))) > 1e-6) badLocal++;
         if (Math.abs((g.skinLocalB[3 * i + k] ?? NaN) - ((p[k] ?? 0) - (ob[k] ?? 0))) > 1e-6) badLocal++;
       }
+      const pivot = a === b ? null : jointBetween(a, b);
+      for (let k = 0; k < 3; k++) {
+        const want = pivot ? (p[k] ?? 0) - (pivot[k] ?? 0) : 0;
+        if (Math.abs((g.skinArm[3 * i + k] ?? NaN) - want) > 1e-6) badArm++;
+      }
     }
   }
   check(badPart === 0, 'every vertex names two valid parts (0..9)');
   check(badWeight === 0, 'weights lie in [0, 1] and sum to 1; rigid vertices carry weight 1');
   check(badPair === 0, 'blended vertices span two parts joined by a ragdoll joint');
   check(badLocal === 0, 'part-local offsets equal rest position minus the part\'s rest centre');
+  check(badArm === 0, 'joint arms equal rest position minus the joint between the two parts (zero when rigid)');
   check(usedParts.size === BODIES_PER_RAGDOLL, `all ${BODIES_PER_RAGDOLL} parts carry vertices`);
   info(`${f((100 * blended) / total, 1)}% of vertices are blended across a joint`);
 }
@@ -322,6 +329,7 @@ console.log('\n# pose maths (forward kinematics and the CPU skin the shader mirr
       const poses = posePerson(root, key.rotation, key.turns, scale);
       const bent = skinPositions(g, poses, scale);
       let rigidDrift = 0;
+      let jointDrift = 0;
       let stretch = 0;
       let finite = true;
       for (let i = 0; i < g.vertexCount; i++) {
@@ -332,6 +340,18 @@ console.log('\n# pose maths (forward kinematics and the CPU skin the shader mirr
           const centre = poses.position[part] ?? [NaN, NaN, NaN];
           const local = Math.hypot(g.skinLocalA[3 * i] ?? 0, g.skinLocalA[3 * i + 1] ?? 0, g.skinLocalA[3 * i + 2] ?? 0) * scale;
           rigidDrift = Math.max(rigidDrift, Math.abs(dist(b, centre) - local));
+        } else {
+          // Blended across a joint: the vertex stays at its rest distance from the joint (no pinch).
+          const pa = g.skinPart[2 * i] ?? 0;
+          const pb = g.skinPart[2 * i + 1] ?? 0;
+          const j = joints.find((x) => (x.a === pa && x.b === pb) || (x.a === pb && x.b === pa));
+          const pj = j ? poses.position[j.a] : undefined;
+          const rj = j ? poses.rotation[j.a] : undefined;
+          if (j && pj && rj) {
+            const anchor = qrotate(rj, [j.anchorA[0] * scale, j.anchorA[1] * scale, j.anchorA[2] * scale]);
+            const arm = Math.hypot(g.skinArm[3 * i] ?? 0, g.skinArm[3 * i + 1] ?? 0, g.skinArm[3 * i + 2] ?? 0) * scale;
+            jointDrift = Math.max(jointDrift, Math.abs(dist(b, [pj[0] + anchor[0], pj[1] + anchor[1], pj[2] + anchor[2]]) - arm));
+          }
         }
       }
       for (let t = 0; t < g.triangleCount; t++) {
@@ -344,6 +364,7 @@ console.log('\n# pose maths (forward kinematics and the CPU skin the shader mirr
         }
       }
       check(finite && rigidDrift < 1e-5, `${key.name}: finite; rigid vertices stay put in their part (${rigidDrift.toExponential(1)} m)`);
+      check(jointDrift < 1e-5, `${key.name}: vertices blended across a joint keep their distance from it, so bends do not pinch (${jointDrift.toExponential(1)} m)`);
       check(stretch < 0.25, `${key.name}: no edge stretches more than 0.25 m across a joint (worst ${f(stretch)} m)`);
     }
   }

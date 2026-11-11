@@ -8,7 +8,7 @@
 
 import type { DataTexture } from 'three';
 import { MeshToonNodeMaterial, type Node, type StorageBufferAttribute, type StorageInstancedBufferAttribute } from 'three/webgpu';
-import { attribute, cross, instanceIndex, mix, normalGeometry, normalize, storage, transformNormalToView, varying } from 'three/tsl';
+import { attribute, cross, dot, float, instanceIndex, mix, normalGeometry, normalize, select, storage, transformNormalToView, varying } from 'three/tsl';
 import { setInkId } from '../ink';
 import { BODIES_PER_RAGDOLL } from '../../physics/avbd/ragdollShape.ts';
 import { ZONE_COUNT } from './bodyVariation.ts';
@@ -68,6 +68,7 @@ export function createBodyMaterial(options: BodyMaterialOptions): MeshToonNodeMa
   const weight = attribute('skinWeight', 'float');
   const localA = attribute('skinLocalA', 'vec3');
   const localB = attribute('skinLocalB', 'vec3');
+  const arm = attribute('skinArm', 'vec3');
   const zone = attribute('zone', 'float');
 
   const person = persons.element(instanceIndex);
@@ -81,14 +82,17 @@ export function createBodyMaterial(options: BodyMaterialOptions): MeshToonNodeMa
   const rotA = records.element(recordA.add(pose.rotation));
   const rotB = records.element(recordB.add(pose.rotation));
 
-  const worldA = posA.add(rotate(rotA, localA.mul(scale)));
-  const worldB = posB.add(rotate(rotB, localB.mul(scale)));
-  material.positionNode = mix(worldB, worldA, weight);
-  // The normal turned with each part and blended (vertex stage, where the records
-  // are at hand), then interpolated, as BodyMesh does.
-  const normalA = rotate(rotA, normalGeometry);
-  const normalB = rotate(rotB, normalGeometry);
-  material.normalNode = transformNormalToView(normalize(varying(mix(normalB, normalA, weight))));
+  // A rigid vertex (arm = 0, weight 1) rides its part. A blended one turns about the
+  // joint between its two parts by the normalised blend of their rotations, from the
+  // blend of the joint's two world positions (bodyPose.ts skinPositions is the same maths).
+  const pivotA = posA.add(rotate(rotA, localA.sub(arm).mul(scale)));
+  const pivotB = posB.add(rotate(rotB, localB.sub(arm).mul(scale)));
+  const nearB = rotB.mul(select(dot(rotA, rotB).lessThan(0), float(-1), float(1)));
+  const turn = normalize(mix(nearB, rotA, weight));
+  material.positionNode = mix(pivotB, pivotA, weight).add(rotate(turn, arm.mul(scale)));
+  // The normal turned the same way (vertex stage, where the records are at hand),
+  // then interpolated, as BodyMesh does.
+  material.normalNode = transformNormalToView(normalize(varying(rotate(turn, normalGeometry))));
   // Zones are constant over each triangle, so the interpolated colour is flat.
   const zoneIndex = zone.add(0.5).toUint();
   material.colorNode = varying(colors.element(instanceIndex.mul(ZONE_COUNT).add(zoneIndex)).xyz);

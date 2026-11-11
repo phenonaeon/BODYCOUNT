@@ -28,6 +28,7 @@ export function createBodyGeometry(data: BodyGeometryData): InstancedBufferGeome
   g.setAttribute('skinWeight', new BufferAttribute(data.skinWeight, 1));
   g.setAttribute('skinLocalA', new BufferAttribute(data.skinLocalA, 3));
   g.setAttribute('skinLocalB', new BufferAttribute(data.skinLocalB, 3));
+  g.setAttribute('skinArm', new BufferAttribute(data.skinArm, 3));
   g.setAttribute('zone', new BufferAttribute(data.zone, 1));
   g.instanceCount = 0;
   return g;

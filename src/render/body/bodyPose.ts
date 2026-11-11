@@ -95,20 +95,37 @@ export function restPoses(root: V3, scale = 1): PartPoses {
   };
 }
 
-/** CPU skin, the shader's maths: world positions of every vertex (xyz per vertex). */
+/**
+ * CPU skin, the shader's maths: world positions of every vertex (xyz per vertex).
+ * A rigid vertex rides its part. A blended one turns about the joint between its
+ * two parts by the normalised blend of their rotations, from the blend of the
+ * joint's two world positions (they coincide unless the solver's joint has give).
+ */
 export function skinPositions(g: BodyGeometryData, poses: PartPoses, scale = 1): Float32Array {
   const out = new Float32Array(g.vertexCount * 3);
+  const v3 = (array: Float32Array, i: number): V3 => [(array[3 * i] ?? 0) * scale, (array[3 * i + 1] ?? 0) * scale, (array[3 * i + 2] ?? 0) * scale];
   for (let i = 0; i < g.vertexCount; i++) {
     const a = g.skinPart[2 * i] ?? 0;
     const b = g.skinPart[2 * i + 1] ?? 0;
     const w = g.skinWeight[i] ?? 1;
-    const la: V3 = [(g.skinLocalA[3 * i] ?? 0) * scale, (g.skinLocalA[3 * i + 1] ?? 0) * scale, (g.skinLocalA[3 * i + 2] ?? 0) * scale];
-    const lb: V3 = [(g.skinLocalB[3 * i] ?? 0) * scale, (g.skinLocalB[3 * i + 1] ?? 0) * scale, (g.skinLocalB[3 * i + 2] ?? 0) * scale];
+    const arm = v3(g.skinArm, i);
+    const la = v3(g.skinLocalA, i);
+    const lb = v3(g.skinLocalB, i);
+    const qa = poses.rotation[a] ?? IDENTITY;
+    const qb = poses.rotation[b] ?? IDENTITY;
     const pa = poses.position[a] ?? [0, 0, 0];
     const pb = poses.position[b] ?? [0, 0, 0];
-    const ra = qrotate(poses.rotation[a] ?? IDENTITY, la);
-    const rb = qrotate(poses.rotation[b] ?? IDENTITY, lb);
-    for (let k = 0; k < 3; k++) out[3 * i + k] = w * ((pa[k] ?? 0) + (ra[k] ?? 0)) + (1 - w) * ((pb[k] ?? 0) + (rb[k] ?? 0));
+    const pivotA = qrotate(qa, [la[0] - arm[0], la[1] - arm[1], la[2] - arm[2]]);
+    const pivotB = qrotate(qb, [lb[0] - arm[0], lb[1] - arm[1], lb[2] - arm[2]]);
+    // The shorter way round, then normalised (nlerp).
+    const s = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3] < 0 ? -1 : 1;
+    const u = (1 - w) * s;
+    const q: Q4 = [w * qa[0] + u * qb[0], w * qa[1] + u * qb[1], w * qa[2] + u * qb[2], w * qa[3] + u * qb[3]];
+    const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+    const turned = qrotate([q[0] / l, q[1] / l, q[2] / l, q[3] / l], arm);
+    for (let k = 0; k < 3; k++) {
+      out[3 * i + k] = w * ((pa[k] ?? 0) + (pivotA[k] ?? 0)) + (1 - w) * ((pb[k] ?? 0) + (pivotB[k] ?? 0)) + (turned[k] ?? 0);
+    }
   }
   return out;
 }
@@ -141,11 +158,11 @@ const turns = (t: Partial<Record<number, Q4>>): JointTurns => Array.from({ lengt
 export const KEY_POSES: readonly KeyPose[] = [
   {
     name: 'slump',
-    note: 'sat against nothing, folded forward: hips and knees past 90°, arms hanging into the lap',
-    rotation: euler(28),
+    note: 'sat on the ground, folded forward over its legs: hips past their range (D-019), arms hanging',
+    rotation: euler(38),
     turns: turns({
-      6: euler(-118, 0, -6), 7: euler(96), 8: euler(-112, 0, 8), 9: euler(88),
-      2: euler(-40, 0, -6), 3: euler(-34), 4: euler(-36, 0, 10), 5: euler(-48),
+      6: euler(-128, 0, -12), 7: euler(14), 8: euler(-124, 0, 16), 9: euler(32),
+      2: euler(-30, 0, -8), 3: euler(-22), 4: euler(-44, 0, 12), 5: euler(-30),
     }),
   },
   {
