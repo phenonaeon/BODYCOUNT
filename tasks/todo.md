@@ -229,9 +229,15 @@
   - Scene modules are extracted from the benches (`scenes/witness/witnessScene.ts`, `scenes/earth/earthScene.ts`); the benches are unchanged. The ring gets the event's dead 1:1, with a 64-figure transfer.
   - Uncounted events (D-020): card + quiver + note only, no witness (witness-design Q4 option a, **provisional wording**). Still/number mode: camera cuts, no simulation.
   - Unattended run: `/?event=bhopal-1984&auto=1&perf=1&pump=1` → `window.__appReport` holds the M1 exit numbers.
-  - *First real run 2026-11-03 (GitHub runner, SwiftShader, `cap=30`; cloud-bench run 2):*
-    - The app booted in 1.6 s with no page or GPU errors. It flew orbit → Bhopal ground (eye 1.70 m, level) and ran the witness: 30 of 30 bodies released and promoted, 29 frozen, 20,000 deaths landed, max pile speed 2.42 m/s.
-    - It hit the 2,400 s wall budget at sim t=131 s, so aftermath, transfer and ascent are not yet reached. Rerun with a 2 h budget requested on 2026-11-10 (`tools/cloud/ci-request.json`).
+  - **The thread runs end to end (2026-11-10, cloud-bench run 3: GitHub runner, SwiftShader CPU, `cap=30`, 47 min wall).** Not the M1 exit: that needs 500 bodies and perf numbers on a real GPU.
+    - Outcome `ok`: no page, console or GPU errors. Phases in order: approach → descend → ground → witness → aftermath → transfer → ascend → orbit. 10,570 frames; camera 20,000 km → 1.70 m → 20,000 km.
+    - Witness: 30/30 released, promoted (all `near-pile`) and frozen; 20,000 deaths landed; **1 body = 690 deaths** at this cap. Witness complete at sim t=160 s.
+    - Handoff (Rapier → pile): max impact 18.7 m/s, min clearance 2.66 m, pose turn 0.01°, anchor gap 0.1 mm, so no pop at handoff.
+    - Pile: residents peaked at 4.33 m/s under bombardment (the 20 m/s impact-ceiling probe, at 30 bodies only); final max speed 0.
+    - Ring: Bhopal committed 1:1, 20,000 slots, 64 flights; headline "0.08% of one full ring, 34 km head to toe".
+    - Timings are SwiftShader, not GPU: pile step 0.41 ms avg (10.5 max), Rapier 0.11 ms avg; frames 167–270 ms at ground, ~0.9–1.2 s at orbit (1.2M tris, up to 468 draws).
+    - Screenshots (boot, final) are in the run's `bench-out` artifact: https://github.com/phenonaeon/BODYCOUNT/actions/runs/42790108270 (14-day retention). **Nobody has looked at the frames yet.**
+    - Earlier: run 2 (2026-11-03) reached the witness and hit its 40 min budget; it was mislabelled device-lost (the capability probe destroys its own device; harness fixed).
   - **First GPU check:** does the pile draw in the right place (three-avbd `BodyMesh` under a transformed parent)?
   - **16 open questions** in `tasks/m1-thread-2026-11-03.md`. Among them: camera timings; whether "visited" adds to the ring; the ×60 ring time; a night-lit stage (Bhopal was at night); the stage pop at 30 km; the Play affordance.
 - [ ] **M1 exit:** one unbroken Bhopal run, from orbital to tombstone to ground to pile to ring to orbital. 500 bodies, perf HUD numbers recorded, committed and tagged `m1-thread`.

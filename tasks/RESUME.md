@@ -2,6 +2,12 @@
 
 *Last session: 2026-11-03. The plan is tasks/todo.md v0.3; decisions run through D-021.*
 
+## 2026-11-10 — the M1 thread runs end to end in the cloud
+- **Main app, Bhopal, unattended** (`/?event=bhopal-1984&auto=1&perf=1&pump=1&cap=30`) on a GitHub runner via `.github/workflows/cloud-bench.yml`: outcome `ok`, every phase from orbit to ground to pile to ring and back, no errors. Numbers are in todo.md under M1 exit. It is CPU-rendered at 30 bodies, so it proves the wiring, not the M1 exit (500 bodies, GPU perf).
+- To rerun or run another bench there: edit `tools/cloud/ci-request.json` and push. Results land in the run's log summary and its `bench-out` artifact.
+- Hero body draft (M2): in progress on worktree branch `worktree-agent-a8736cfcca2ff67c6` (`src/render/body/`, `src/dev/body/`); interrupted three times by usage limits, not merged yet.
+- **Next for you:** look at the artifact screenshots, then the same run on your GPU without `cap` (500 bodies) for the real M1 exit numbers.
+
 ## 2026-11-03 (later) — big push: parallel agents, everything merged on `claude/busy-archimedes-5ut3w9`
 Built by agents on separate worktrees, merged and CI-checked one by one. CI covers typecheck, lint, build and every node check. **Nothing below has run on a GPU or been seen or heard by you.** Each item's details, acceptance and open questions are in `tasks/todo.md` and its design note.
 
