@@ -274,6 +274,19 @@
 
 ### M2 — To standard (nothing ships below this)
 - [ ] Hero body model: ~2k tris, ~18 bones, palette zones. Replaces box proxies.
+  - *First draft 2026-11-11 (8b936c3; on its own bench, **not swapped into the pile, witness or app**; seen only on SwiftShader, in still poses).*
+    - `src/render/body/{bodyGeometry,bodyVariation,bodyPose,bodyMaterial,bodyMesh}.ts`; bench `/src/dev/body/` (`window.__body`); `npm run body:test` (53 checks, in CI).
+    - Procedural mesh of 1,790–2,302 tris across 16 variants. Zones: skin / top / bottom / hair / dark. Each vertex is skinned to the 10 physics parts; blended vertices turn about the joint, so elbows and knees stay round at D-019 angles. A seed sets variant, height ±10% and palette. Instanced, one ink ID per person.
+    - The pose buffer is laid out as three-avbd 0.3.0's body record so the solver buffer can drive it zero-copy. **That path has never run.**
+    - The agent's own §14 score is ~2.75 (not a greenlight; you are the judge): blockier than the bible, mitten hands, no damage states, one stiff standing pose.
+    - **Blocks integration (your rulings):**
+      - The ragdoll is 3.02 m tall against the bible's 1.7 m anchor.
+      - Height variation needs a scale in `ragdollShape.ts`.
+      - Physics arms are short and the shoulders wide.
+      - Every variant is an adult.
+      - The faces (closed eyes, brows, mouth as dark marks) were added because the bible forbids mannequins.
+      - All 14 questions are in `tasks/hero-body-2026-11-03.md`.
+    - **Two `ink.ts` findings:** a line takes the colour of the pixel it lands on, so hero outlines get a grey halo against pile ink; and there is a single line width, where the bible wants contour heavier than internal lines.
 - [ ] §14 rubric scoring on bodies, globe and ground.
 - [ ] Regional terrain: GMTED2010 7.5″ (public domain), contour-stepped. Event-space scenes for the 3 events.
 - [ ] Reaper intro + Reaper Eye Counter, including **full shader warm-up** during the intro.

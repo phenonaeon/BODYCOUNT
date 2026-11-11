@@ -53,6 +53,9 @@ jobs:
       - name: Audio logic check
         run: npm run audio:test
 
+      - name: Hero body geometry check
+        run: npm run body:test
+
       - name: App journey + camera check
         run: npm run app:test
 
