@@ -17,6 +17,8 @@
       }
       #ring-controls input[type='range'] { width: min(420px, 50vw); }
       #ring-controls button { font: inherit; background: #e9e2d0; color: #141414; border: 1px solid #0b0b0e; cursor: pointer; }
+      #ring-controls button[aria-pressed='true'] { background: #8a2f2a; color: #e9e2d0; }
+      #ring-controls button:focus-visible { outline: 3px solid #e0473c; outline-offset: 2px; }
       #ring-legend {
         position: fixed; top: 12px; right: 12px; z-index: 20; width: min(380px, calc(100vw - 32px));
         max-height: calc(100vh - 110px); overflow: auto; padding: 12px 14px; box-sizing: border-box;
@@ -39,6 +41,7 @@
       <label>time × <input id="speed" type="range" min="0" max="3" value="1.78" step="0.01" /> <b id="speed-n">60</b></label>
       <button id="view-orbit">orbit view</button>
       <button id="view-follow">ride with the ring</button>
+      <button id="sound" type="button" aria-pressed="false">sound</button>
     </div>
     <script type="module" src="./main.ts"></script>
   </body>

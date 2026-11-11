@@ -10,6 +10,8 @@ export const TRUNK_HALF: V3 = [0.38, 0.64, 0.16];
 export const ARM_HALF: V3 = [0.1, 0.28, 0.1];
 export const LEG_HALF: V3 = [0.14, 0.38, 0.14];
 export const HEAD_RADIUS = 0.22;
+/** kg per part (the webphysics factory's): 8.15 kg in all. */
+export const MASS = { trunk: 2.85, head: 0.6, upperArm: 0.45, forearm: 0.38, thigh: 0.82, shin: 0.7 } as const;
 export const BODIES_PER_RAGDOLL = 10;
 /** Part order in `Ragdoll.bodies` and in a frozen record's poses. */
 export const RAGDOLL_PARTS = [

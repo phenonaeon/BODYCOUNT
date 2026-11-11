@@ -49,11 +49,9 @@ console.log('# layout mirrors src/physics/avbd/ragdollShape.ts (the table ragdol
     const s = shapeJoints[i]!;
     return j.a === s.a && j.b === s.b && same(j.anchorA, s.anchorA) && same(j.anchorB, s.anchorB);
   }), 'joints (neck, then limbs) match NECK_JOINT + LIMB_JOINTS');
-  // Masses still live in ragdoll.ts (not in the shape table): read them as text.
+  check(JSON.stringify(SHAPE.MASS) === JSON.stringify(MASS), 'part masses match ragdollShape MASS');
   const src = readFileSync(join(root, 'src', 'physics', 'avbd', 'ragdoll.ts'), 'utf8');
-  const massText = /const MASS = \{([^}]+)\}/.exec(src)?.[1] ?? '';
-  const masses = Object.fromEntries([...massText.matchAll(/(\w+): ([\d.]+)/g)].map((m) => [m[1], Number(m[2])]));
-  check(JSON.stringify(masses) === JSON.stringify(MASS), `part masses match ragdoll.ts (${JSON.stringify(masses)})`);
+  check(!/const MASS = \{/.test(src) && /\bMASS\b/.test(src), 'ragdoll.ts builds from the shared MASS (no local copy)');
 
   const volume = PARTS.reduce((s, p) => s + p.mass / p.density, 0);
   check(Math.abs(volume - PILE_SHAPE.bodyVolume) < 5e-4, `body volume ${volume.toFixed(4)} m³ = ballistic.ts's ${PILE_SHAPE.bodyVolume}`);

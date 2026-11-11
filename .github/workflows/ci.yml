@@ -26,6 +26,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Corpus audit (warnings are editorial; fails only on hard violations)
+        run: npm run data:audit
+
       - name: Earth bake + placement checks
         run: |
           npm run earth:verify
@@ -46,6 +49,15 @@ jobs:
 
       - name: Ring math check
         run: npm run ring:test
+
+      - name: Audio logic check
+        run: npm run audio:test
+
+      - name: Hero body geometry check
+        run: npm run body:test
+
+      - name: App journey + camera check
+        run: npm run app:test
 
       - name: Production build
         run: npm run build

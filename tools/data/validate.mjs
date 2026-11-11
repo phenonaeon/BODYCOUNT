@@ -224,10 +224,17 @@ function parseTaxonomyRow(raw) {
   const endR = parseEnd(c[7]);
   if (endR !== 'present' && typeof endR === 'string') fail('end', endR);
 
+  const counts = [];
   for (const [idx, fld] of [[8, 'low'], [9, 'mid'], [10, 'high']]) {
     const r = parseInt10(c[idx], fld);
     if (typeof r === 'string') fail(fld, r);
+    else if (r !== null) counts.push([fld, r]);
   }
+  // Present figures must run low ≤ mid ≤ high (audit 2026-11-03: was unchecked).
+  for (let k = 1; k < counts.length; k++) {
+    if (counts[k - 1][1] > counts[k][1]) fail('counts', `${counts[k - 1][0]} ${counts[k - 1][1]} > ${counts[k][0]} ${counts[k][1]}`);
+  }
+  if (typeof startR === 'number' && typeof endR === 'number' && endR < startR) fail('end', `end ${endR} before start ${startR}`);
 
   const palette = c[11];
   if (!palette || isEmpty(palette)) fail('palette_id', 'empty');
@@ -259,17 +266,23 @@ function parseTimelineRow(raw, idIndex) {
 
   if (!/^-?\d+$/.test(c[1])) fail('year', `not integer: "${c[1]}"`);
 
+  const annual = [];
   for (const [idx, fld] of [[2, 'annual_low'], [3, 'annual_mid'], [4, 'annual_high']]) {
     const r = parseInt10(c[idx], fld);
     if (typeof r === 'string') fail(fld, r);
+    else if (r !== null) annual.push([fld, r]);
+  }
+  for (let k = 1; k < annual.length; k++) {
+    if (annual[k - 1][1] > annual[k][1]) fail('annual', `${annual[k - 1][0]} ${annual[k - 1][1]} > ${annual[k][0]} ${annual[k][1]}`);
   }
 
   if (bad) return null;
+  const year = Number(c[1]);
   if (!idIndex.has(tid)) {
     issue('timeline', raw.line, 'taxonomy_id', `unknown taxonomy_id "${tid}"`);
-    return { tid, broken: true };
+    return { tid, year, broken: true };
   }
-  return { tid, broken: false };
+  return { tid, year, broken: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -305,12 +318,18 @@ for (const t of taxonomyTables) {
 }
 
 let timelineRows = 0;
+const lastYear = new Map();
 for (const t of timelineTables) {
   for (const raw of t.rows) {
     const before = issues.length;
     const r = parseTimelineRow(raw, idIndex);
     if (r === null) { if (issues.length > before) malformedRows++; continue; }
     if (r.broken) brokenTimelineRefs++;
+    // One row per (event, year), in ascending year order (audit 2026-11-03).
+    const prev = lastYear.get(r.tid);
+    if (prev !== undefined && r.year === prev.year) issue('timeline', raw.line, 'year', `duplicate row for ${r.tid} ${r.year} (first at line ${prev.line})`);
+    else if (prev !== undefined && r.year < prev.year) issue('timeline', raw.line, 'year', `${r.tid} ${r.year} after ${prev.year} (line ${prev.line}): rows out of order`);
+    lastYear.set(r.tid, { year: r.year, line: raw.line });
     timelineRows++;
   }
 }

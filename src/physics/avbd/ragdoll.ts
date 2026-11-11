@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { PILE_DEFAULTS, type Body, type Joint, type PileSolver, type Quat, type Vec3 } from './solver';
 import {
-  ARM_HALF, HEAD_RADIUS, LEG_HALF, LIMB_JOINTS, NECK_JOINT, PART_OFFSETS, PART_SHAPES, TRUNK_HALF,
+  ARM_HALF, HEAD_RADIUS, LEG_HALF, LIMB_JOINTS, MASS, NECK_JOINT, PART_OFFSETS, PART_SHAPES, TRUNK_HALF,
   restBetween, type JointSpec,
 } from './ragdollShape.ts';
 import { POSE_STRIDE } from './freeze.ts';
@@ -14,7 +14,6 @@ import { POSE_STRIDE } from './freeze.ts';
 export { ARM_HALF, BODIES_PER_RAGDOLL, HEAD_RADIUS, LEG_HALF, RAGDOLL_PARTS, TRUNK_HALF } from './ragdollShape.ts';
 
 const boxVolume = (h: Vec3): number => 8 * h[0] * h[1] * h[2];
-const MASS = { trunk: 2.85, head: 0.6, upperArm: 0.45, forearm: 0.38, thigh: 0.82, shin: 0.7 };
 const DENSITY = {
   trunk: MASS.trunk / boxVolume(TRUNK_HALF),
   head: MASS.head / ((4 / 3) * Math.PI * HEAD_RADIUS ** 3),

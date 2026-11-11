@@ -12,6 +12,7 @@
     "lint": "eslint . --ext .ts",
     "format": "prettier --write \"src/**/*.{ts,html,css}\"",
     "validate-data": "node tools/data/validate.mjs",
+    "data:audit": "node tools/data/audit.mts --quiet",
     "gate:build": "vite build src/dev/gate --outDir ../../../.gate-dist --emptyOutDir",
     "earth:build": "node tools/earth/build-vectors.mjs",
     "earth:verify": "node tools/earth/verify.mts",
@@ -23,6 +24,10 @@
     "witness:test": "node tools/witness/witness.mts",
     "ui:journalism": "node tools/ui/journalism.mts",
     "ring:test": "node tools/ring/ring.mts",
+    "audio:test": "node tools/audio/audio.mts",
+    "body:test": "node tools/body/body.mts",
+    "app:test": "node tools/app/journey.mts && node tools/app/descent.mts",
+    "audio:browser": "node tools/audio/browser.mts",
     "postinstall": "patch-package"
   },
   "dependencies": {

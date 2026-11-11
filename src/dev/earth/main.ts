@@ -9,6 +9,13 @@
 // +/- zoom; the Sites index opens any card. Journalism controls (content note,
 // Pause, Show as number, Exit) and reduced motion are wired in (src/ui).
 //   ?motion=auto|animated|still|number  initial presentation choice
+// Sound (M2, D-016): off by default; the Sound toggle in the control bar starts
+// it (a gesture) and is remembered (src/audio/consent.ts). Here it is distant
+// wind; opening a site begins an event, "Exit to orbit" is its aftermath.
+// Pause silences it. Still and number modes do not (the audio note's open
+// question 6; ?soundStill=mute silences them too, for a listening comparison).
+//   ?sound=1|0           this visit's choice, not saved (a stored or URL "on"
+//                        still waits for the first click or key)
 // window.__earth exposes the controller state and a goto() for scripted checks.
 
 import * as THREE from 'three';
@@ -36,6 +43,7 @@ import { motionBudget, parsePresentationChoice, type PresentationChoice, type Pr
 import { createNumberView } from '../../ui/numberView.ts';
 import { createSiteIndex } from '../../ui/siteIndex.ts';
 import { createSourceCard } from '../../ui/sourceCard.ts';
+import { createAudio, createSoundSwitch, initialSoundChoice, type AudioState, type SoundChoice } from '../../audio/index.ts';
 
 declare global {
   interface Window {
@@ -88,6 +96,8 @@ declare global {
       setSiteIndexOpen: (open: boolean) => void;
       /** Applies a globe key (arrows, +/-) as if pressed with the globe focused; true if used. */
       key: (key: string) => boolean;
+      /** Sound (M2): the viewer's choice, whether anything holds it silent, the context state. */
+      sound: () => { choice: SoundChoice; audible: boolean; state: AudioState; muted: boolean };
     };
     __earthBootError?: string;
   }
@@ -98,6 +108,8 @@ const NO_CULL = { x: 0, y: 0, z: 0 };
 /** Exit returns to this altitude (m), straight down, over the current ground point. */
 const EXIT_ALTITUDE = 20_000_000;
 const SUN_DIRECTION = new THREE.Vector3(0.35, 0.45, 0.82).normalize();
+/** Distant wind from orbit (audio note: "setAmbience(0.3) or so"). */
+const EARTH_AMBIENCE = 0.3;
 
 async function main(): Promise<void> {
   const hud = document.getElementById('earth-hud')!;
@@ -197,7 +209,14 @@ async function main(): Promise<void> {
       overlayWorld.add(litArcs.group);
     }
   };
+  // Sound: nothing exists until the toggle (or, for a stored "on", the first gesture) starts it.
+  const audio = createAudio();
+  audio.setAmbience(EARTH_AMBIENCE);
+  const sound = createSoundSwitch(audio, { initial: initialSoundChoice(params).choice, gestureTarget: window });
+  const muteStillAndNumber = params.get('soundStill') === 'mute';
   const select = (event: number | null): void => {
+    // Opening a site begins its event (lifts any aftermath duck).
+    if (event !== null && event !== clicked) audio.beginEvent();
     clicked = event;
     light(event ?? approached);
     if (event === null) card.hide();
@@ -229,8 +248,13 @@ async function main(): Promise<void> {
   // globe, Pause holds the marker clock; still and number stop pulse and quiver.
   const markerClock: MarkerClock = { time: 0, last: null };
   const controls = mountJournalismControls(document.body, {
-    onPauseChange: () => undefined, // the marker clock reads controls.state.paused
+    onPauseChange: (paused) => {
+      // The marker clock reads controls.state.paused; sound pauses with the scene.
+      sound.hold('paused', paused);
+    },
     onExit: () => {
+      // Leaving the site closes its event: impacts and bed fall silent, the wind stays.
+      if (clicked !== null) audio.aftermath();
       select(null);
       siteIndex.setExpanded(false);
       // A cut, not a flight: there are no camera flights in any mode here.
@@ -238,10 +262,12 @@ async function main(): Promise<void> {
     },
     onPresentationChange: (mode) => {
       budget = motionBudget(mode);
+      if (muteStillAndNumber) sound.hold('presentation', mode !== 'animated');
       refreshNumber();
     },
     initialChoice: parsePresentationChoice(params.get('motion')),
     exitLabel: 'Exit to orbit',
+    sound: { initial: sound.choice === 'on', onChange: (on) => sound.set(on) },
   });
 
   // The globe is a tab stop (SC 2.1.1); clicking it focuses it too. Its keys
@@ -402,6 +428,7 @@ async function main(): Promise<void> {
     siteIndexOpen: () => siteIndex.expanded,
     setSiteIndexOpen: (open) => siteIndex.setExpanded(open),
     key: (key) => controller.key(key),
+    sound: () => ({ choice: sound.choice, audible: sound.audible, state: audio.state, muted: audio.muted }),
   };
   const device = (renderer.backend as unknown as { device: GPUDevice }).device;
 
@@ -420,8 +447,9 @@ async function main(): Promise<void> {
     const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
     const p95 = [...frameTimes].sort((a, b) => a - b)[Math.floor(frameTimes.length * 0.95)] ?? 0;
     const motion = `${controls.state.mode}${controls.state.paused ? ', paused' : ''}`;
+    const soundLine = sound.choice === 'on' ? `sound ${audio.state}${sound.audible ? '' : ' (held silent)'}  wind ${EARTH_AMBIENCE.toString()}` : 'sound off';
     hud.textContent = `earth bench  lon ${s.lon.toFixed(3)}  lat ${s.lat.toFixed(3)}  alt ${fmtAlt(s.altitude)}  tilt ${s.tilt.toFixed(2)}\n` +
-      `${avg.toFixed(1)} ms avg  ${p95.toFixed(1)} ms p95  draws ${lastStats.drawCalls.toString()}  tris ${(lastStats.triangles / 1000).toFixed(0)}k  motion ${motion}\n` +
+      `${avg.toFixed(1)} ms avg  ${p95.toFixed(1)} ms p95  draws ${lastStats.drawCalls.toString()}  tris ${(lastStats.triangles / 1000).toFixed(0)}k  motion ${motion}  ${soundLine}\n` +
       'drag pan · wheel zoom · shift-drag tilt · click a stone · 1-5 views\n' +
       'keys (globe or nothing focused): arrows pan · +/- zoom · Sites list opens any card';
     window.__earth!.frames++;

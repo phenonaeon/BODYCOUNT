@@ -2,6 +2,37 @@
 
 *Last session: 2026-11-03. The plan is tasks/todo.md v0.3; decisions run through D-021.*
 
+## 2026-11-10 — the M1 thread runs end to end in the cloud
+- **Main app, Bhopal, unattended** (`/?event=bhopal-1984&auto=1&perf=1&pump=1&cap=30`) on a GitHub runner via `.github/workflows/cloud-bench.yml`: outcome `ok`, every phase from orbit to ground to pile to ring and back, no errors. Numbers are in todo.md under M1 exit. It is CPU-rendered at 30 bodies, so it proves the wiring, not the M1 exit (500 bodies, GPU perf).
+- To rerun or run another bench there: edit `tools/cloud/ci-request.json` and push. Results land in the run's log summary and its `bench-out` artifact.
+- Hero body draft (M2): merged 2026-11-11 (`src/render/body/`, bench `/src/dev/body/`). On its own bench only; details and the rulings that block integration are in todo.md M2 and `tasks/hero-body-2026-11-03.md`.
+- **Next for you:** look at the artifact screenshots, then the same run on your GPU without `cap` (500 bodies) for the real M1 exit numbers.
+
+## 2026-11-03 (later) — big push: parallel agents, everything merged on `claude/busy-archimedes-5ut3w9`
+Built by agents on separate worktrees, merged and CI-checked one by one. CI covers typecheck, lint, build and every node check. **Nothing below has run on a GPU or been seen or heard by you.** Each item's details, acceptance and open questions are in `tasks/todo.md` and its design note.
+
+| Area | What landed | Design note / your questions |
+|---|---|---|
+| M1.1e shell | heightfield + repose relaxation + slab colliders; gate `?shell=1` | `tasks/shell-design-2026-11-03.md` |
+| M1.4 extents | 51 polygons + 9 polylines as ink outlines, lit with the event | corpus findings in todo M1.4 |
+| M1.5 witness | logic (emission, ballistic, promotion) + Rapier/pile bench `/src/dev/witness/` | `tasks/witness-design-2026-11-03.md` (9 Qs; Bhopal 1 body = 41 deaths) |
+| M1.6 ring | 1:1 slot allocation, braids, transfer, legend + bench `/src/dev/ring/` | `tasks/ring-design-2026-11-03.md` (11 Qs) |
+| M2 journalism/a11y | text equivalents, number mode, corrections, methodology scaffold, accessible source card, controls, site index, keyboard globe; wired into the earth bench | `tasks/journalism-a11y-2026-11-03.md` (13 texts in your words + 2 rulings) |
+| M2 audio | D-016 bus: procedural impacts, impact bed, ring sub-bass, aftermath; wired into the benches | `tasks/audio-design-2026-11-03.md` (11 Qs) |
+| Corpus audit | `npm run data:audit` + `validate.mjs` hard checks | `tasks/corpus-audit-2026-11-03.md` (**28 editorial decisions**) |
+
+Also: the ragdoll geometry is one table (`src/physics/avbd/ragdollShape.ts`) for the pile, the shell and the Rapier heroes.
+
+**Highest-value next steps for you:**
+1. The corpus audit's headline-claim mismatches (README "36–48M/yr" vs 27.9M from the rows, double counting). These are journalism-critical.
+2. GPU runs:
+   - gate `?auto=1` / `&freeze=1` / `&shell=1`
+   - witness `?auto=1`
+   - a visible-tab look at the earth, witness and ring benches
+3. The rulings listed in each design note.
+
+**Cloud tooling:** `/opt/node22/bin/tsc` exists (typecheck pure files with a scratchpad tsconfig). Headless Chromium has WebGPU via SwiftShader (`--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader`, page on `http://localhost`). three r187 builds come from GitHub (`mrdoob/three.js` tag `r187`, `build/`). A harness under `tools/cloud/` is in progress.
+
 ## 2026-11-03 (later) — local GPU session: cloud branch merged, gate verdicts, colour-cap ratchet
 - `claude/busy-archimedes-5ut3w9` fast-forwarded into `main` (31 commits). Locally green: typecheck, lint, all 9 node suites.
 - **M1.1d freeze:** verdicts PASS, ms/step **flat** (34 at 470/500 frozen). Step cost here is dispatch latency, not bodies.

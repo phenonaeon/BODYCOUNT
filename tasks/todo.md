@@ -242,15 +242,88 @@
   - **11 open questions for you** in `tasks/ring-design-2026-11-03.md`: ring plane, the honest 34 km fleck after one event, the 166 km-tall figures needed at orbit, lap layout, phasing, colour, double counting.
 - [ ] Transfer to instanced orbital ring, log-compressed legend; zoom-out shows it.
 
+- *M1 thread built 2026-11-03 (44d97a3; unverified on GPU).* `index.html` runs the journey orbit → approach → descend → ground (Play) → witness → aftermath → transfer → ascend → orbit (`src/app/`). `npm run app:test` (journey 109 checks, camera 83).
+  - Orbital↔ground camera: our controller + `camera/descent.ts`. Eased, log-altitude, reversible anchor flights; never below ground; f32-safe from 20,000 km to 1.7 m.
+  - Scene modules are extracted from the benches (`scenes/witness/witnessScene.ts`, `scenes/earth/earthScene.ts`); the benches are unchanged. The ring gets the event's dead 1:1, with a 64-figure transfer.
+  - Uncounted events (D-020): card + quiver + note only, no witness (witness-design Q4 option a, **provisional wording**). Still/number mode: camera cuts, no simulation.
+  - Unattended run: `/?event=bhopal-1984&auto=1&perf=1&pump=1` → `window.__appReport` holds the M1 exit numbers.
+  - **The thread runs end to end (2026-11-10, cloud-bench run 3: GitHub runner, SwiftShader CPU, `cap=30`, 47 min wall).** Not the M1 exit: that needs 500 bodies and perf numbers on a real GPU.
+    - Outcome `ok`: no page, console or GPU errors. Phases in order: approach → descend → ground → witness → aftermath → transfer → ascend → orbit. 10,570 frames; camera 20,000 km → 1.70 m → 20,000 km.
+    - Witness: 30/30 released, promoted (all `near-pile`) and frozen; 20,000 deaths landed; **1 body = 690 deaths** at this cap. Witness complete at sim t=160 s.
+    - Handoff (Rapier → pile): max impact 18.7 m/s, min clearance 2.66 m, pose turn 0.01°, anchor gap 0.1 mm, so no pop at handoff.
+    - Pile: residents peaked at 4.33 m/s under bombardment (the 20 m/s impact-ceiling probe, at 30 bodies only); final max speed 0.
+    - Ring: Bhopal committed 1:1, 20,000 slots, 64 flights; headline "0.08% of one full ring, 34 km head to toe".
+    - Timings are SwiftShader, not GPU: pile step 0.41 ms avg (10.5 max), Rapier 0.11 ms avg; frames 167–270 ms at ground, ~0.9–1.2 s at orbit (1.2M tris, up to 468 draws).
+    - Screenshots (boot, final) are in the run's `bench-out` artifact: https://github.com/phenonaeon/BODYCOUNT/actions/runs/42790108270 (14-day retention). **Nobody has looked at the frames yet.**
+    - Earlier: run 2 (2026-11-03) reached the witness and hit its 40 min budget; it was mislabelled device-lost (the capability probe destroys its own device; harness fixed).
+  - **First GPU check:** does the pile draw in the right place (three-avbd `BodyMesh` under a transformed parent)?
+  - **16 open questions** in `tasks/m1-thread-2026-11-03.md`. Among them: camera timings; whether "visited" adds to the ring; the ×60 ring time; a night-lit stage (Bhopal was at night); the stage pop at 30 km; the Play affordance.
 - [ ] **M1 exit:** one unbroken Bhopal run, from orbital to tombstone to ground to pile to ring to orbital. 500 bodies, perf HUD numbers recorded, committed and tagged `m1-thread`.
+
+### Cloud harness (2026-11-03): benches run headless on SwiftShader WebGPU
+- `node tools/cloud/run-bench.mjs <bench> --query "..." [--cache <dir>]`. Docs, flags and outputs (result.json, console.log, final.png) in `tasks/cloud-harness.md`.
+  - Needs Chromium flags `--use-angle=swiftshader --enable-unsafe-swiftshader`, or the device is lost on the first canvas draw.
+  - CPU-only (4 cores): absolute ms are not GPU numbers, only relative ones mean anything. At 500 ragdolls the gate runs ~1.2–2 s/step, so cloud runs use the gate's new `?ragdolls=`/`?wave=` (also `?render=0`, `__gateBooted`, a snapshot on every phase change).
+- **Pages that import Rapier** (witness bench, the app) can't be served here (no npm). For those, `.github/workflows/cloud-bench.yml` runs the same harness on a GitHub runner against `vite`. Trigger it by editing and pushing `tools/cloud/ci-request.json` (`{bench, query, timeout}`); results go in the run log summary and the `bench-out` artifact. `run-bench.mjs --url` points the harness at any running server.
+- **Shell (M1.1e) first run, 40 + 10 ragdolls, `?shell=1&render=0`:**
+  - settle PASS; all 40 shelled (out of the solver, drawn from records); ms/step 139–153 → 41 (SwiftShader).
+  - The wave re-promoted 34 ragdolls (max lift 1.16 m), then re-shelled 50; compression PASS (trivially: shelled bodies don't compress). No errors.
+  - Found and fixed a hang: with nothing active, the poke never resolved; it now records SKIPPED.
+- **Ring bench smoke** (`?visited=10`): boots clean. Legend: 317,819 deaths = 1.3% of a ring; at orbit 1 figure = 1 M deaths, so the ring is one figure (honest, and nearly invisible: ring Q2).
+- **First cloud results (100 + 20 ragdolls, not the 500 + 100 verdicts):**
+  - Freeze off: settle PASS at t=22.5, poke PASS, **compression FAIL** (maxSpeed 1.48 > 1). Recheck at full size on a GPU.
+  - Freeze on: all PASS, but compression is trivial (frozen bodies don't compress).
+  - Cost: ms/step 258–286 unfrozen vs a floor of ~80 with everything frozen (SwiftShader), so freezing does cut cost.
+  - Earth bench boots clean: 204 draws, 1.2M tris, 60 extents. At 960×540 from orbit the screen-constant stones crowd Asia; **look question for you**.
+
+### Corpus audit (2026-11-03): editorial decisions needed before M2 journalism
+- `npm run data:audit` (in CI; fails only on hard violations; 101 warnings today). Full report with row numbers and **28 numbered decisions**: `tasks/corpus-audit-2026-11-03.md`.
+- **Headline claims don't match the rows:**
+  - 2024 rows sum to 27.9M/yr (19.6–36.1M), not the README's "36–48M".
+  - Era-table rows are off by >10% for 1600, 1800 and 1960–2024 (1960: 22.7M vs a printed 8–12M).
+  - "Exceeded WWII's average by ~1980" holds only from 1988–90 under the renderer's interpolation.
+  - Timeline note 4 is contradicted (2000 = 20.1M > WWII's worst year).
+- **Rows vs taxonomy mid:** 23 of 68 events miss by >20%. Worst: indigenous-americas ×4.0, Bhopal ×2.39, opioids ×2.29, Armenian genocide ×2.13, pesticides ×0.44, iatrogenic ×0.52.
+- **Double counting:** the ring/totals sum 1.82B with no dedup.
+  - british-india famines are counted twice (60M + 36.95M named).
+  - yemen-blockade ≡ yemen-war.
+  - wwii × sino-japanese war / hunger plan; heat waves × air pollution (§14 says folded in).
+- **Other:** polygons clockwise vs schema CCW; 3 polylines far shorter than their routes; 4 events without accomplices; parser warnings the docs promise don't exist.
 
 ### M2 — To standard (nothing ships below this)
 - [ ] Hero body model: ~2k tris, ~18 bones, palette zones. Replaces box proxies.
+  - *First draft 2026-11-11 (8b936c3; on its own bench, **not swapped into the pile, witness or app**; seen only on SwiftShader, in still poses).*
+    - `src/render/body/{bodyGeometry,bodyVariation,bodyPose,bodyMaterial,bodyMesh}.ts`; bench `/src/dev/body/` (`window.__body`); `npm run body:test` (53 checks, in CI).
+    - Procedural mesh of 1,790–2,302 tris across 16 variants. Zones: skin / top / bottom / hair / dark. Each vertex is skinned to the 10 physics parts; blended vertices turn about the joint, so elbows and knees stay round at D-019 angles. A seed sets variant, height ±10% and palette. Instanced, one ink ID per person.
+    - The pose buffer is laid out as three-avbd 0.3.0's body record so the solver buffer can drive it zero-copy. **That path has never run.**
+    - The agent's own §14 score is ~2.75 (not a greenlight; you are the judge): blockier than the bible, mitten hands, no damage states, one stiff standing pose.
+    - **Blocks integration (your rulings):**
+      - The ragdoll is 3.02 m tall against the bible's 1.7 m anchor.
+      - Height variation needs a scale in `ragdollShape.ts`.
+      - Physics arms are short and the shoulders wide.
+      - Every variant is an adult.
+      - The faces (closed eyes, brows, mouth as dark marks) were added because the bible forbids mannequins.
+      - All 14 questions are in `tasks/hero-body-2026-11-03.md`.
+    - **Two `ink.ts` findings:** a line takes the colour of the pixel it lands on, so hero outlines get a grey halo against pile ink; and there is a single line width, where the bible wants contour heavier than internal lines.
 - [ ] §14 rubric scoring on bodies, globe and ground.
 - [ ] Regional terrain: GMTED2010 7.5″ (public domain), contour-stepped. Event-space scenes for the 3 events.
 - [ ] Reaper intro + Reaper Eye Counter, including **full shader warm-up** during the intro.
 - [ ] Impact-frame grammar, pacing from timeline data, aftermath silence.
 - [ ] Web Audio bus (D-016): impact layers, impact-bed collapse, ring sub-bass. No drums.
+  - *Built 2026-11-03 (7599bb7; `npm run audio:test` 61 checks in CI; `npm run audio:browser` 26 offline-render checks in headless Chromium, local only; **never listened to**):* `src/audio/{index,bus,voices,impact,ring,ambience,dsp,param}.ts`.
+    - Procedural, noise-only body impacts (no tones, no samples) through 16 HRTF voices. Above the cap, only impacts 6 dB over the stream mean keep a voice; the rest fold into a rate-tracking impact bed.
+    - Ring sub-bass on a log scale of visited deaths (−42 → −14 dB, 34 → 27 Hz).
+    - Aftermath: a 0.8 s hold, then a 2.4 s duck to digital silence.
+    - Sound stays off until a gesture; master mute; output ceiling −1.47 dBFS.
+    - **Not wired** into the scenes (wiring notes in `src/audio/index.ts`).
+    - **11 open questions** in `tasks/audio-design-2026-11-03.md`: what a thousand sounds like, the bone click, the 27–34 Hz ring being inaudible on laptops, how total the aftermath silence is.
+    - Listening bench: `AUDIO_KEEP_OPEN=1 node tools/audio/browser.mts`.
+    - *Wired into the dev benches 2026-11-03 (e8a552f; never listened to, not run on a GPU):*
+      - Witness: impacts from Rapier ground contacts and pile landings. Landings come from three-avbd trunk contact events for the ≤32 newest ragdolls, else ballistic prediction (`src/dev/witness/landings.ts`). Listener on the camera; beginEvent/aftermath.
+      - Ring: sub-bass follows the deaths the ring shows. Earth + `ui/controls.ts`: Sound toggle (aria-pressed, persisted in `src/audio/consent.ts`), wind, aftermath on Exit. Still/number modes do **not** mute (Q6 open; `?soundStill=mute` to compare).
+      - `PileSolver` gains contact-event passthrough (`reportContacts`, `onContact`, `pollContacts`); `read()` waits for an in-flight poll so freeze never pins stale poses.
+      - **Your rulings:** the 70 kg *sound* mass (the gray box is 8.15 kg; audio Q11).
+      - **Cost to measure on GPU:** `?landings=contacts` copies ~720 KB of joint records per poll at 500 ragdolls (~10 MB/s while watching). The default `auto` watches only while sound is on, so perf runs are unchanged.
 - [ ] **Journalism surface** (Q3): source cards to standard, methodology page, corrections log, content note, pause/exit/"show as number".
   - *Data layer built 2026-11-03 (d6d56b7; `npm run ui:journalism`, 55 checks, in CI; never run in a browser or screen reader).*
     - `src/data/{counts,inline,textEquivalent,numberMode,corrections,loadCorrections,methodology}.ts`; `BODYCOUNT-corrections.md` (canonical log, empty).
