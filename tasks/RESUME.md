@@ -1,6 +1,22 @@
 # RESUME — pick up here
 
-*Last session: 2026-11-03. The plan is tasks/todo.md v0.3; decisions run through D-021.*
+*Last session: 2026-11-10. The plan is tasks/todo.md v0.4; decisions run through D-022 (D-023 is proposed in PR 2).*
+
+## 2026-11-10 (local) — full review, cloud branch merged, plan v0.4
+- **Report:** `tasks/progress-report-2026-11-10.md`. **Plan:** `tasks/todo.md` v0.4 (v0.3 kept verbatim at `archive/todo.original-2026-11-10.md`).
+- `origin/claude/busy-archimedes-5ut3w9` (33 commits) merged into `main` locally; 17 of 17 checks pass. **Not pushed.**
+- Local lint fixed for good: ESLint ignores `.claude/`, `.gate-dist/` and `tools/vendor/`.
+- **First real-GPU run of the merged app** (laptop, `/?event=bhopal-1984&auto=1&perf=1&pump=1&cap=30`, preview pane):
+  - **Outcome: done, no errors.** Every phase in order, 418 s wall, 10,270 frames, camera 20,000 km → 1.70 m → 20,000 km. GPU reported as `nvidia maxwell`.
+  - Witness: 30 of 30 released, promoted (`near-pile`) and frozen; 20,000 deaths landed; sim t = 155 s.
+  - Handoff: max impact 18.74 m/s, min clearance 2.66 m, pose turn 0.01°, anchor gap 0.1 mm.
+  - Pile: max resident speed 6.2 m/s, final max speed 0. Step 0.38 ms average (55.5 max); Rapier 0.12 ms average.
+  - **The pile draws in the right place** under the stage transform (the "first GPU check" from the thread note).
+  - Ring: 20,000 slots, 64 flights, 65 figures drawn; headline as in the cloud run.
+  - **Frame time is the finding.** Orbit holds ~16–18 ms at 1.2M tris. On the ground the frame is 43.7 ms average (p99 73.1) during the witness and 33.9 ms in the aftermath, with 18 draws, 56k tris and under 1 ms of simulation. So the ground cost is not physics and not geometry. Undiagnosed: `pump=1`, the ink/MRT post at ground settings, or the preview pane. Profile this first in Stage C.
+  - This was `cap=30` in a preview pane. It is not the M1 exit (500 bodies, visible tab, watched).
+- **Next for you:** push; delete `tools/vendor/`; then the two rulings under everything: body scale (3.02 m against 1.7 m) and the corpus numbers (todo Stage B).
+- **Build freeze** on new subsystems until `m1-thread` is tagged.
 
 ## 2026-11-10 — the M1 thread runs end to end in the cloud
 - **Main app, Bhopal, unattended** (`/?event=bhopal-1984&auto=1&perf=1&pump=1&cap=30`) on a GitHub runner via `.github/workflows/cloud-bench.yml`: outcome `ok`, every phase from orbit to ground to pile to ring and back, no errors. Numbers are in todo.md under M1 exit. It is CPU-rendered at 30 bodies, so it proves the wiring, not the M1 exit (500 bodies, GPU perf).

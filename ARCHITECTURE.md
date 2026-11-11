@@ -6,7 +6,9 @@ Repo layout. Every directory has a single responsibility; cross-cutting code doe
 
 - `src/` — application code (TypeScript, GLSL/WGSL/TSL).
 - `tools/` — build-time scripts, perf harnesses, data linters. Never imported by the app.
-- `tasks/` — `todo.md` (live plan), `lessons.md` (corrections we will not repeat), `decisions.md` (load-bearing technical choices and the *why*).
+- `tasks/` — `todo.md` (live plan), `RESUME.md` (session log, newest first), `decisions.md` (load-bearing technical choices and the *why*), `lessons.md` (corrections we will not repeat), plus dated design notes and reports.
+- `archive/` — receipts: the at-rest original of a source document before an inline edit (`<file>.original-YYYY-MM-DD`). Never imported, never linted.
+- `patches/` — `patch-package` patches applied on install (D-022).
 - `BODYCOUNT-*.md` — source documents. Canonical for the project's data and disposition; the data parser in `src/data/` reads them as ground truth.
 
 ## `src/` modules
@@ -14,11 +16,14 @@ Repo layout. Every directory has a single responsibility; cross-cutting code doe
 ### `boot/`
 WebGPU capability detection and the pre-render handshake. Anything that runs before a scene mounts. No rendering, no physics — just enough to decide whether the rest of the app can run, and to surface a clear message when it cannot.
 
+### `app/`
+The journey: the state machine that sequences orbit → approach → descent → ground → witness → aftermath → transfer → ascent → orbit, plus the views and the ring plan. The only place that sequences scenes.
+
 ### `scenes/`
-Top-level scene controllers (`reaper`, `earth`, `ground`, `orbital`). Each scene owns its own asset roster, lifecycle, and transition contract. Scenes do not reach into each other's state; transitions go through a single scene-graph orchestrator.
+Scene controllers. `earth`, `witness` and `ring` are built; `reaper` is not. Each scene owns its own asset roster, lifecycle, and transition contract. Scenes do not reach into each other's state; transitions go through a single scene-graph orchestrator.
 
 ### `render/`
-TSL toon node, depth+normal post-process outline, palette texture system, perf HUD, and any other render-pipeline primitive. The cel pipeline is here. Inverted hull is **not** here — it is wrong for our pile (see `BODYCOUNT-technical-deep-dive.md` §4.3).
+TSL toon node, depth+normal post-process outline, palette texture system, perf HUD, and any other render-pipeline primitive. `render/body/` is the hero body draft (a procedural mesh skinned to the 10 ragdoll parts), on its own bench only. The cel pipeline is here. Inverted hull is **not** here — it is wrong for our pile (see `BODYCOUNT-technical-deep-dive.md` §4.3).
 
 ### `physics/`
 Two physics worlds live here:
@@ -53,5 +58,7 @@ Pre-Reaper boot CSS only. Once the Reaper scene mounts, the canvas owns the visu
 - `tools/data/` — taxonomy/timeline linters, CSV exporters for sanity checks.
 - `tools/perf/` — frame-time captures, AVBD reference comparators, tile streaming traces.
 - `tools/assets/` — Blender → glTF batch pipelines.
+- `tools/earth/`, `tools/physics/`, `tools/witness/`, `tools/ring/`, `tools/ui/`, `tools/audio/`, `tools/body/`, `tools/app/` — the node test suites, one per area (see the `package.json` scripts; all run in CI).
+- `tools/cloud/` — headless bench runner (Chromium on SwiftShader WebGPU) for sessions without a GPU; see `tasks/cloud-harness.md`.
 
 These run via `node` directly or as Vite plugins. They are never imported by `src/`.
