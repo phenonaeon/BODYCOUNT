@@ -4,7 +4,16 @@ import tsPlugin from '@typescript-eslint/eslint-plugin';
 
 export default [
   {
-    ignores: ['dist/**', 'node_modules/**', 'archive/**', '.vite/**'],
+    // Gitignored local scratch (agent worktrees, frozen gate builds, any old vendor clone) is never linted.
+    ignores: [
+      'dist/**',
+      'node_modules/**',
+      'archive/**',
+      '.vite/**',
+      '.claude/**',
+      '.gate-dist/**',
+      'tools/vendor/**',
+    ],
   },
   {
     files: ['src/**/*.ts'],
